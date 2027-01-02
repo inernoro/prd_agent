@@ -64,7 +64,7 @@ import type {
   DefectStatsOverview,
   DefectWebhookConfig,
   UserStatItem,
-  ApiLogPreviewItem,
+  ApiLogPreview,
   DefectAgentLaunch,
   DefectShareLink,
   DefectFixReport,
@@ -538,11 +538,8 @@ export const deleteDefectWebhookReal: DeleteDefectWebhookContract = async (input
 
 // ========== 日志预览 ==========
 
-export const previewApiLogsReal: PreviewApiLogsContract = async () => {
-  return await apiRequest<{ totalCount: number; errorCount: number; items: ApiLogPreviewItem[] }>(
-    api.defectAgent.logs.preview(),
-    { method: 'GET' }
-  );
+export const previewApiLogsReal: PreviewApiLogsContract = async (signal) => {
+  return await apiRequest<ApiLogPreview>(api.defectAgent.logs.preview(), { method: 'GET', signal });
 };
 
 // ========== 分享管理 ==========

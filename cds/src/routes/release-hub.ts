@@ -12,6 +12,7 @@ import type { ReleaseService } from '../services/release-service.js';
 import { ReleaseGovernanceError, isReleaseApplicant, type ReleaseGovernanceService } from '../services/release-governance.js';
 import { ReleaseOrderError, type ReleaseOrderService } from '../services/release-order-service.js';
 import { buildReleaseHub, releaseFailureFacts, type ReleaseHubDeps } from '../services/release-hub.js';
+import { buildReleaseOverview } from '../services/release-overview.js';
 import { isKeyReleaseLine, KEEP_RAW_LOG_DAYS, KEEP_RAW_LOGS_PER_TARGET, type ReleaseLogArchive, type ReleaseRunSummary } from '../services/release-log-archive.js';
 import { isReleaseRunInFlight, isReleaseRunTerminal, isSuccessfulReleaseRun } from '../services/release-retention.js';
 import { resolveReleaseFirstEventSeq } from '../services/release-log-buffer.js';
@@ -20,6 +21,7 @@ import { resolveReleaseActorFromRequest } from '../services/release-actor.js';
 import { isAuthenticatedHuman } from '../services/human-auth.js';
 import { canHumanAccessProject, logPayloadForHumanView } from '../services/human-project-access.js';
 import { releaseActorName, releaseOrderItems, type ReleaseOrder, type ReleaseOrderTrigger } from '../domain/release-order.js';
+import { assertProjectAccess } from './projects.js';
 import { rejectProjectMismatch, rejectUnscopedAiMutation } from './releases.js';
 
 export interface ReleaseHubRouterDeps extends ReleaseHubDeps {
@@ -76,6 +78,16 @@ export function createReleaseHubRouter(deps: ReleaseHubRouterDeps): Router {
       const etag = crypto.createHash('sha1').update(JSON.stringify({ ...data, now: '' })).digest('base64url');
       res.setHeader('Cache-Control', 'private, no-store');
       res.json(req.query.since === etag ? { unchanged: true, now: data.now, etag } : { ...data, etag });
+    } catch (error) { fail(res, error); }
+  });
+
+  /** 全部项目：只列这个人看得到的；项目凭证只看得到自己那个项目。 */
+  router.get('/releases/overview', async (req, res) => {
+    try {
+      const projects = state.getProjects().filter(project => project.kind !== 'shared-service'
+        && !assertProjectAccess(req as unknown as Parameters<typeof assertProjectAccess>[0], project.id) && canHumanAccessProject(req, state, project.id));
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.json(logPayloadForHumanView(req, await buildReleaseOverview(deps, projects, resolveReleaseActorFromRequest(req))));
     } catch (error) { fail(res, error); }
   });
 

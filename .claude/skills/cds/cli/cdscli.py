@@ -14,7 +14,7 @@ cdscli — CDS 管理 CLI (MVP)
 
 凭据来源（按优先级）:
   1. 当前进程显式传入的 CDS_HOST / CDS_PROJECT_KEY / AI_ACCESS_KEY
-  2. 当前 git 项目的 .cds/credentials.json（cdscli connect 自动维护）
+  2. 当前 Git 仓库已核实的用户目录设备连接或旧版 .cds/credentials.json
   3. 旧版 shell 环境变量（仅兼容，不再由 CLI 默认写入）
   MAP_AI_USER       (可选) 后端 API 认证的 X-AI-Impersonate
 
@@ -61,7 +61,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NoReturn, Optional
 
-VERSION = "0.27.57"  # ← bundled cli 变更时 bump；服务端自动读这一行
+VERSION = "0.27.58"  # ← bundled cli 变更时 bump；服务端自动读这一行
 
 CDS_SKILLS = ("cds", "cds-design", "cds-build", "cds-project-scan", "cds-deploy-pipeline", "cds-release", "preview-url")
 
@@ -88,10 +88,8 @@ _GENERIC_WORKSPACE_SLUGS = {
 _DNS_LABEL_MAX_LENGTH = 63
 _PREVIEW_SLUG_HASH_LENGTH = 8
 _LOCAL_CREDENTIALS_RELATIVE_PATH = os.path.join(".cds", "credentials.json")
-_EXPLICIT_CREDENTIAL_ENV = {
-    key: os.environ.get(key, "").strip()
-    for key in ("CDS_HOST", "CDS_PROJECT_ID", "CDS_PROJECT_KEY", "AI_ACCESS_KEY")
-}
+_AUTH_ENV_KEYS = ("CDS_HOST", "CDS_PROJECT_ID", "CDS_PROJECT_KEY", "AI_ACCESS_KEY")
+_EXPLICIT_CREDENTIAL_ENV = {key: os.environ.get(key, "").strip() for key in _AUTH_ENV_KEYS}
 
 
 def _is_git_workspace(directory: str | Path) -> bool:
@@ -164,6 +162,40 @@ def _repository_identity(raw: str) -> str:
         return host.lower() + "/" + path if host and path else ""
     except ValueError:
         return ""
+
+
+def _repository_target(raw: str) -> str:
+    """Strict counterpart of bootstrapRepository. Never use slugs or local directory names."""
+    if not isinstance(raw, str) or not raw.strip():
+        return ""
+    try:
+        if not re.fullmatch(r"git@[a-zA-Z0-9.-]+:[^\s?#]+", raw):
+            url = urllib.parse.urlsplit(raw)
+            if url.scheme not in ("https", "http", "ssh") or not url.hostname:
+                return ""
+        identity = _repository_identity(raw)
+        host, _, path = identity.partition("/")
+        if (not host or not path or re.search(r"[%\\\s]", path)
+                or any(part in ("", ".", "..") for part in path.split("/"))
+                or (host == "github.com" and not re.fullmatch(r"[a-z0-9_.-]+/[a-z0-9_.-]+", path))):
+            return ""
+        return identity
+    except ValueError:
+        return ""
+
+
+def _project_repository(project: dict[str, Any]) -> str:
+    url = project.get("gitRepoUrl")
+    full = project.get("githubRepoFullName")
+    declared = _repository_target("https://github.com/" + full) if isinstance(full, str) else ""
+    if not url:
+        return declared
+    # Stored CDS clone URLs can omit the scheme. Do not extend this to
+    # a local Git origin: "folder/repo" could just be a relative path.
+    if isinstance(url, str) and re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]+)?/[^\s?#]+", url.strip()):
+        url = "https://" + url.strip()
+    actual = _repository_target(url)
+    return "" if full and declared != actual else actual
 
 
 def _safe_repository_url(raw: str) -> str:
@@ -272,14 +304,7 @@ def _save_local_credentials(*, host: str, project_id: str | None = None,
 
 def _load_local_credentials() -> dict[str, Any]:
     """读取当前项目凭据并注入当前 cdscli 进程，不影响父进程或系统环境。"""
-    path = _credentials_path()
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            payload = json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
-        return {}
-    if not isinstance(payload, dict):
-        return {}
+    payload = _read_local_credentials_file()
     host = str(payload.get("host") or "").strip()
     project_id = str(payload.get("projectId") or "").strip()
     project_key = str(payload.get("projectKey") or "").strip()
@@ -363,12 +388,15 @@ def _agent_identity_headers() -> dict[str, str]:
     return headers
 
 
+_CLI_USER_AGENT = "curl/8.5.0"
+
+
 def _auth_headers() -> dict[str, str]:
     # Cloudflare bans the default `Python-urllib/3.x` UA with error 1010
     # (browser_signature_banned). Present a curl-like UA so CF lets us
     # through — this is exactly the kind of platform-edge-case the CLI
     # centralizes so every caller benefits from the fix.
-    h: dict[str, str] = {"User-Agent": "curl/8.5.0", **_agent_identity_headers()}
+    h: dict[str, str] = {"User-Agent": _CLI_USER_AGENT, **_agent_identity_headers()}
     pk = os.environ.get("CDS_PROJECT_KEY", "").strip()
     if pk:
         h["X-AI-Access-Key"] = pk
@@ -389,7 +417,7 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 def _request(method: str, path: str, body: Any = None, timeout: float = 15,
              extra_headers: dict[str, str] | None = None,
              fatal_network_errors: bool = True,
-             follow_redirects: bool = True) -> tuple[int, Any, dict[str, str]]:
+             follow_redirects: bool = True, *, public_setup: bool = False) -> tuple[int, Any, dict[str, str]]:
     """Low-level HTTP: returns (status, parsed_json_or_text, headers).
 
     每个请求都带 X-CdsCli-Version 头，服务端如响应 X-Cds-Cli-Latest 就
@@ -400,7 +428,7 @@ def _request(method: str, path: str, body: Any = None, timeout: float = 15,
     headers = {
         "Accept": "application/json",
         "X-CdsCli-Version": VERSION,
-        **_auth_headers(),
+        **({"User-Agent": _CLI_USER_AGENT} if public_setup else _auth_headers()),
     }
     if extra_headers:
         headers.update(extra_headers)
@@ -1019,10 +1047,11 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
             diagnostics["requestId"] = request_id
         _fail_setup_check(checks, stage, reason, action, **diagnostics, **evidence)
 
-    def request(path: str) -> tuple[int, Any, dict[str, str]]:
+    def request(path: str, *, public_setup: bool = False) -> tuple[int, Any, dict[str, str]]:
         nonlocal request_id
         response = (_design_read(path, 10) if design_access else
-                    _request("GET", path, timeout=10, fatal_network_errors=False, follow_redirects=False))
+                    _request("GET", path, timeout=10, fatal_network_errors=False, follow_redirects=False,
+                             public_setup=public_setup))
         if design_access and _missing_design_response(*response):
             _fail_setup_check(checks, "protocol", "empty_response",
                               "读取时连续收到空白 HTTP 400，未收到 CDS 回执。稍后用原授权重试。")
@@ -1039,7 +1068,23 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
         fail("protocol", "invalid_capture_route", "核对内置取证时需指定设计自检范围和纯页面路径，去掉域名、查询参数和片段。")
     if design_access and not getattr(args, "project", None):
         fail("project", "invalid_project", "设计接入需要已有项目的 ID。")
+    cloud = not getattr(args, "system", False) and getattr(args, "project", None) is None
+    if cloud:
+        # Only explicit runtime settings can select the implicit target. No bootstrap or stored Key.
+        if not _EXPLICIT_CREDENTIAL_ENV["CDS_HOST"]:
+            fail("host", "missing_cloud_host", "运行任务时没有 CDS_HOST。请在工作区设置可信 CDS 站点后启动新任务。")
+        if not _EXPLICIT_CREDENTIAL_ENV.get("CDS_PROJECT_KEY", ""):
+            fail("credentials", "missing_runtime_key", "当前任务没有读到 CDS_PROJECT_KEY。请核对运行时密钥，保存后启动新任务。仅安装阶段可见的密钥不可用，不要重新签发。")
+        if not _EXPLICIT_CREDENTIAL_ENV.get("CDS_PROJECT_KEY", "").startswith("cdsp_"):
+            fail("credentials", "project_key_required", "云端接入只使用项目 Key，不接受全站或管理员凭据。")
     summary = _credential_summary(getattr(args, "instance", None), workspace=getattr(args, "workspace_binding", None))
+    if getattr(args, "verify_repository", False):
+        # This ingress accepts a project key only. A machine-wide bootstrap key
+        # may coexist with it, but must never be used as a fallback.
+        if not os.environ.get("CDS_PROJECT_KEY", "").strip().startswith("cdsp_"):
+            fail("credentials", "project_key_required", "当前仓库缺少项目连接，未改用管理员身份。")
+        if summary["conflicts"] == ["accessKeySource"] and not _EXPLICIT_CREDENTIAL_ENV.get("CDS_PROJECT_KEY"):
+            summary["conflicts"] = []
     if summary["conflicts"]:
         fail("credentials", "credential_conflict", "环境和工作区的凭据来源冲突。已有工作区设计授权时，使用 --workspace-credential 重跑同一自检。"
              if design_access else "先解决环境与仓库的凭据来源冲突，不要重新授权。")
@@ -1051,7 +1096,7 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
     if design_access and not summary["host"]:
         fail("host", "unbound_credential", "现有凭据没有可核对的 CDS 主机，请在目标工作区确认接入来源。")
     try:
-        expected_host = _setup_origin(args.host)
+        expected_host = _setup_origin(args.host or _EXPLICIT_CREDENTIAL_ENV["CDS_HOST"])
         actual_host = _setup_origin(_cds_base())
     except (ValueError, TypeError):
         fail("host", "invalid_host", "使用接入页面提供的 CDS 主机地址。")
@@ -1121,7 +1166,10 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
     print("接入自检：核对服务端协议与版本。", file=sys.stderr)
     implementation = design_access == "implementation" or (design_access in ("read", "feedback") and "cds-build" in selected)
     setup_path = _design_setup_path(project, implementation=implementation) if design_access else "/api/agent/setup.json"
-    status, manifest, _ = request(setup_path)
+    # Member device keys are scoped to project APIs. Discover the public
+    # protocol without a key, then authenticate both identity and project reads.
+    check_repository = cloud or getattr(args, "verify_repository", False)
+    status, manifest, _ = request(setup_path, public_setup=check_repository)
     incompatible_status = implementation and _implementation_bundle_incompatible(status, manifest)
     if ((status != 200 and not incompatible_status) or not isinstance(manifest, dict)
             or manifest.get("version") != "cds-agent-setup.v1"):
@@ -1180,6 +1228,18 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
                                    "仍获授权的项目成员可在原稿同版「交付 → 反馈」接续。")
         fail("authorization", reason if reason in recovery else "invalid_response",
              recovery.get(reason, "凭据自检返回无法识别的结果，请先确认服务版本与网络。"))
+    if cloud:
+        bound = identity.get("projectId")
+        if (identity.get("kind") != "project" or not isinstance(bound, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", bound)):
+            fail("authorization", "unbound_project_key", "站点没有确认密钥所属项目，已停止。请核对项目 Key，不能改用管理员身份。")
+        project = bound
+        if getattr(args, "expected_project", None) and args.expected_project != project:
+            fail("authorization", "project_mismatch", "页面和密钥指向不同项目，未读取项目或切换凭据。")
+        if summary["projectId"] and summary["projectId"] != project:
+            fail("authorization", "project_mismatch", "密钥与工作区项目不一致，已停止，不会更改原连接。")
+    if getattr(args, "verify_repository", False) and (identity.get("kind") != "project" or identity.get("projectId") != project):
+        fail("authorization", "project_mismatch", "请使用与当前仓库对应的项目凭据自检，不使用全站权限。")
     if project and identity.get("projectId") and identity["projectId"] != project:
         fail("authorization", "project_mismatch", "凭据被绑定到其他项目，停止当前操作并确认目标。")
     if not project and identity.get("kind") not in ("static", "global"):
@@ -1196,9 +1256,31 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
             fail("authorization", "system_scope_required", "当前全局凭据只限建项目或指定项目，不能证明系统访问范围；请由人类在 CDS 页面处理，不自行扩大权限。")
     checks.append({"stage": "authorization", "passed": True, "kind": identity.get("kind")})
     path = "/api/projects/" + urllib.parse.quote(project, safe="") if project else "/api/config"
+    receipt = check_repository and manifest.get("projectReadReceipt") == "v1"
+    unavailable = "未能核对当前 Git origin 或项目仓库地址。请在项目仓库内运行，不能按目录名猜测。"
+    mismatch = "当前仓库和项目的 Git 地址不一致，已停止。请核对站点、仓库和项目 Key，原配置未变。"
+    repository = ""
+    if check_repository:
+        try:
+            repository = _repository_target(_origin_repository())
+        except OSError:
+            pass
+        if not repository:
+            fail("repository", "repository_unavailable", unavailable)
+        if receipt:
+            # The server validates the authenticated project's Git identity in
+            # the same request that records the read. No project detail needed.
+            digest = hashlib.sha256(repository.encode("utf-8")).hexdigest()
+            environment = "cloud" if cloud else "local"
+            path += "?view=agent-setup&environment=" + environment + "&repositoryHash=" + digest
     if design_access:
         path += "/design/intake"
     status, body, _ = request(path)
+    if receipt and status == 409 and isinstance(body, dict):
+        if body.get("error") == "repository_mismatch":
+            fail("repository", "repository_mismatch", mismatch)
+        if body.get("error") == "repository_unavailable":
+            fail("repository", "repository_unavailable", unavailable)
     if design_access and status == 403 and isinstance(body, dict) and body.get("error") == "device_key_scope":
         check, connection, _ = request("/api/projects/" + urllib.parse.quote(project, safe="") + "/access-status?include=device")
         available = (check == 200 and isinstance(connection, dict) and connection.get("projectId") == project
@@ -1245,6 +1327,18 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
         resolved = body.get("project", body)
         if not isinstance(resolved, dict) or resolved.get("id") != project:
             fail("access", "target_mismatch", "服务端返回的项目与目标不一致，停止当前操作。")
+        if check_repository:
+            if receipt:
+                if resolved.get("verified") is not True:
+                    fail("receipt", "receipt_unconfirmed", "站点尚未确认接入回执。请重试自检，无需重新授权。")
+            else:
+                # Compatible with a site predating projectReadReceipt.
+                actual_repository = _project_repository(resolved)
+                if not actual_repository:
+                    fail("repository", "repository_unavailable", unavailable)
+                if repository != actual_repository:
+                    fail("repository", "repository_mismatch", mismatch)
+            checks.append({"stage": "repository", "passed": True})
     checks.append({"stage": "access", "passed": True, "status": status})
     actor, guidance = _design_role_receipt(body) if design_access else ({}, "")
     ok({"connected": True, "host": expected_host, "projectId": project or None,
@@ -1570,7 +1664,9 @@ def _read_local_credentials_file() -> dict[str, Any]:
     try:
         with open(_credentials_path(), "r", encoding="utf-8") as f:
             payload = json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
+    except FileNotFoundError:
+        return _personal_workspace_connection()
+    except (json.JSONDecodeError, OSError):
         return {}
     return payload if isinstance(payload, dict) else {}
 
@@ -3602,7 +3698,8 @@ def _device_store() -> dict[str, Any]:
     die("无法读取本机的设备连接记录。已保留原文件，未覆盖或重复申请。", code=2)
 
 
-def _saved_device(host: str, repository: str, project_id: str = "", expected_id: str = "") -> dict[str, Any]:
+def _saved_device(host: str, repository: str, project_id: str = "", expected_id: str = "",
+                  *, bound_principal: str = "") -> dict[str, Any]:
     """Look up an existing connection, never infer ownership from an Agent or device name."""
     origin = _setup_origin(host)
     repo = _repository_identity(repository)
@@ -3613,16 +3710,75 @@ def _saved_device(host: str, repository: str, project_id: str = "", expected_id:
             and (not project_id or project_id in (r.get("projectId"), r.get("projectSlug")))]
     if expected_id:
         rows = [r for r in rows if r.get("principalId") == "human:" + expected_id]
+    if bound_principal:
+        # The private checkout pointer binds an exact ID and principal. It can
+        # narrow candidates, never override the current account or --user-id.
+        rows = [r for r in rows if r["principalId"] == bound_principal and r["projectId"] == project_id]
+        if not rows:
+            die("本机账号或项目和工作区记录不一致，已保留原连接。", code=2,
+                extra={"reason": "workspace_binding_changed"})
     if len(rows) > 1:
         die("同一仓库有多个接入记录。请从已有项目链接核对项目和本人账号，未新签或覆盖凭据。", code=2,
             extra={"reason": "ambiguous_device", "projects": sorted({r["projectId"] for r in rows})})
     if not rows:
         return {}
     current = data.get("hosts", {}).get(_normalize_host_key(host), {})
-    if not expected_id and current.get("principalId") != rows[0].get("principalId"):
+    if (bound_principal or not expected_id) and current.get("principalId") != rows[0].get("principalId"):
         die("本机默认账号已变化，请核实本人身份后再继续。未切换项目或重新申请。", code=2,
             extra={"reason": "device_account_changed"})
     return rows[0]
+
+
+def _workspace_pointer() -> Path:
+    # Private, per-checkout reference. No credentials in the record or checkout.
+    name = hashlib.sha256(os.fsencode(os.path.realpath(_workspace_root()))).hexdigest()
+    return Path(_USER_CREDENTIALS_PATH).parent / "workspaces" / (name + ".json")
+
+
+def _personal_workspace_connection() -> dict[str, Any]:
+    try:
+        pointer = _workspace_pointer()
+        try:
+            ref = json.loads(pointer.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        repository = _origin_repository()
+        origin = _repository_target(repository)
+        if origin and ref["repository"] == origin:
+            configured = _EXPLICIT_CREDENTIAL_ENV
+            runtime_key = configured.get("CDS_PROJECT_KEY")
+            if runtime_key and configured.get("CDS_HOST"):
+                # A cloud task can rotate its key or run without this person's
+                # device store. Preserve the non-secret constraints only; the
+                # live self-check must still prove the same project and origin.
+                if (_setup_origin(configured["CDS_HOST"]) != ref["host"]
+                        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", ref["projectId"])
+                        or (configured.get("CDS_PROJECT_ID") and configured["CDS_PROJECT_ID"] != ref["projectId"])):
+                    die("运行时配置与本机项目连接不一致，未发送凭据。", code=2, extra={"reason": "credential_conflict"})
+                return {"host": ref["host"], "repository": origin, "projectId": ref["projectId"]}
+            row = _saved_device(ref["host"], repository, ref["projectId"], bound_principal=ref["principalId"])
+            if (row and row["projectId"] == ref["projectId"] and row["principalId"] == ref["principalId"]
+                    and row["origin"] == ref["host"]):
+                if ((configured.get("CDS_HOST") and _setup_origin(configured["CDS_HOST"]) != ref["host"])
+                        or (configured.get("CDS_PROJECT_ID") and configured["CDS_PROJECT_ID"] != ref["projectId"])
+                        or (configured.get("CDS_PROJECT_KEY") and configured["CDS_PROJECT_KEY"] != row["projectKey"])):
+                    die("运行时配置与本机项目连接不一致，未发送凭据。", code=2, extra={"reason": "credential_conflict"})
+                return {**ref, "projectKey": row["projectKey"]}
+    except OSError:
+        die("无法访问本人设备存储目录，请核对目录权限。未发起接入或覆盖原凭据。", code=2,
+            extra={"reason": "device_store_unwritable"})
+    except (ValueError, KeyError, TypeError):
+        pass
+    die("用户目录中的项目连接和当前仓库或账号不符。请核对原设备和仓库，未改用其他凭据。", code=2,
+        extra={"reason": "workspace_binding_changed"})
+
+
+def _remember_device(host: str, project_id: str, principal: str, repository: str) -> None:
+    origin = _repository_target(repository)
+    if not principal or not origin or origin != _repository_target(_origin_repository()):
+        die("账号或仓库已变化，原连接保持不变。", code=2)
+    _write_private_json(str(_workspace_pointer()), {"host": host, "projectId": project_id,
+                        "repository": origin, "principalId": principal})
 
 
 def _project_user_credential(host: str, project_id: str, repository: str,
@@ -3709,14 +3865,16 @@ def _reuse_device(args: argparse.Namespace, host: str, repository: str, row: dic
         actual = read(target, row["projectKey"])
         actual = actual.get("project", actual)
         if (not isinstance(actual, dict) or actual.get("id") != project
-                or _repository_identity(actual.get("gitRepoUrl") or "") != row["repository"]
+                or _project_repository(actual) != row["repository"]
                 or _repository_identity(_origin_repository()) != row["repository"]
                 or (getattr(args, "user_id", None) and principal != "human:" + args.user_id)
                 or _read_local_credentials_file() != before or _connection_context() != context
                 or not _device_can_bind(before, host, project, row["projectKey"])):
             die("仓库、项目或本地绑定已变化。已停止恢复并保留原连接。", code=2,
                 extra={"reason": "device_target_changed"})
-        if not before.get("projectKey"):
+        if getattr(args, "from_repository", False):
+            _remember_device(host, project, principal, repository)
+        elif not before.get("projectKey"):
             _save_local_credentials(host=host, project_id=project, project_key=row["projectKey"],
                                     repository=repository, project_name=actual.get("name"), project_slug=actual.get("slug"))
     finally:
@@ -4088,7 +4246,7 @@ def cmd_preview_url(args: argparse.Namespace) -> None:
     self_host_project_hint = _cds_self_project_slug_hint(repo_root)
     self_host_global_key = (
         _EXPLICIT_CREDENTIAL_ENV["AI_ACCESS_KEY"]
-        if self_host_project_hint and _EXPLICIT_CREDENTIAL_ENV["AI_ACCESS_KEY"]
+        if self_host_project_hint and not os.environ.get("CDS_PROJECT_KEY", "").strip() and _EXPLICIT_CREDENTIAL_ENV.get("AI_ACCESS_KEY")
         else ""
     )
 
@@ -4239,7 +4397,7 @@ def cmd_branch_id(args: argparse.Namespace) -> None:
     self_host_project_hint = _cds_self_project_slug_hint(repo_root)
     self_host_global_key = (
         _EXPLICIT_CREDENTIAL_ENV["AI_ACCESS_KEY"]
-        if self_host_project_hint and _EXPLICIT_CREDENTIAL_ENV["AI_ACCESS_KEY"]
+        if self_host_project_hint and not os.environ.get("CDS_PROJECT_KEY", "").strip() and _EXPLICIT_CREDENTIAL_ENV.get("AI_ACCESS_KEY")
         else ""
     )
 
@@ -8256,6 +8414,9 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                     **({"height": args.height} if args.height else {}),
                     **({"x": args.x} if args.x is not None else {}),
                     **({"y": args.y} if args.y is not None else {}),
+                    **({"compareGroup": args.compare_group.strip()} if getattr(args, "compare_group", None) else {}),
+                    **({"compareRole": args.compare_role.strip()} if getattr(args, "compare_role", None) else {}),
+                    **({"compareLabel": args.compare_label.strip()} if getattr(args, "compare_label", None) else {}),
                     **({"connectFrom": args.connect_from.strip()} if getattr(args, "connect_from", None) else {}),
                     **({"note": note_obj} if note_obj else {}),
                 }
@@ -8758,6 +8919,9 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--definition", help="画框上方方案便签：定义")
             b_parser.add_argument("--approach", help="画框上方方案便签：做法")
             b_parser.add_argument("--tradeoff", help="画框上方方案便签：代价")
+            b_parser.add_argument("--compare-group", help="可选：新旧对照分组标识（同组 before/after 自动启用草稿顶栏一键卷帘滑动针对比，如 home、cards；建议同组保持相同 width×height 与同等取景尺度，避免一边局部放大、一边整页全屏造成卷帘错愕）")
+            b_parser.add_argument("--compare-role", choices=("before", "after"), help="可选：对照关系角色（before 旧版现状 / after 新版改造）")
+            b_parser.add_argument("--compare-label", help="可选：对照场景中文标题（显示于卷帘对比顶栏与底部组切换条）")
             b_parser.add_argument("--connect-from", help="从哪张画框代号拉出一条流程箭头连线")
         if b_action == "replace-frames":
             b_parser.add_argument("--sheet", help="可选：目标纸张 ID（默认当前激活纸张）")
@@ -9992,8 +10156,14 @@ def _wait_for_original_project_access(project_id: str, proof: str, deadline: flo
     die("等待原访问权限恢复超时；原项目和凭据保留，恢复后重跑原命令即可。", code=2)
 
 
-def _pending_identity_request(host: str, repository: str) -> dict[str, Any]:
-    path = os.path.join(_workspace_root(), ".cds", "identity-recovery.json")
+def _identity_ticket_path(personal: bool) -> str:
+    if personal:
+        return str(_workspace_pointer().with_suffix(".pending.json"))
+    return os.path.join(_workspace_root(), ".cds", "identity-recovery.json")
+
+
+def _pending_identity_request(host: str, repository: str, *, personal: bool = False) -> dict[str, Any]:
+    path = _identity_ticket_path(personal)
     try:
         with open(path, encoding="utf-8") as f:
             saved = json.load(f)
@@ -10014,6 +10184,7 @@ def _new_device_request(args: argparse.Namespace, host: str, repository: str, pr
         "repository": repository, "agentName": str(getattr(args, "agent", "Agent") or "Agent"), "selfService": True,
         "deviceLabel": _device_label(args),
         **({"projectId": project_hint} if project_hint else {}),
+        **({"requireProjectId": True} if project_hint and getattr(args, "from_repository", False) else {}),
         **({"expectedAccountId": expected_id} if expected_id else {}),
     }
 
@@ -10128,8 +10299,9 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
     try:
         before = _read_local_credentials_file()
         context = _connection_context()
-        body = _pending_identity_request(host, repository)
-        ticket_path = os.path.join(_workspace_root(), ".cds", "identity-recovery.json")
+        personal = getattr(args, "from_repository", False)
+        body = _pending_identity_request(host, repository, personal=personal)
+        ticket_path = _identity_ticket_path(personal)
         expected = getattr(args, "user_id", None)
         def clear_ticket() -> None:
             try: os.unlink(ticket_path)
@@ -10138,8 +10310,9 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
         def save_ticket(ticket: dict[str, Any]) -> dict[str, Any]:
             saved = {**ticket, "host": host, "repository": _repository_identity(repository),
                      "projectHint": project_hint, "expectedAccountId": expected, "expires": time.time() + 15 * 60}
-            _exclude_local_path(_workspace_root(), "/.cds/identity-recovery.json")
-            _exclude_local_path(_workspace_root(), "/.cds/*.tmp")
+            if not personal:
+                _exclude_local_path(_workspace_root(), "/.cds/identity-recovery.json")
+                _exclude_local_path(_workspace_root(), "/.cds/*.tmp")
             _write_private_json(ticket_path, saved)
             return saved
 
@@ -10191,15 +10364,25 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
         def reuse_saved_receipt() -> bool:
             local = _read_local_credentials_file()
             key = str(local.get("projectKey") or "")
-            user = _project_user_credential(host, str(body.get("receivedProjectId") or ""), repository, expected)
             if (not body.get("receivedProjectId") or local.get("host") != host
                     or local.get("projectId") != body["receivedProjectId"]
-                    or hashlib.sha256(key.encode()).hexdigest() != body.get("projectKeyHash")
-                    or hashlib.sha256(user.encode()).hexdigest() != body.get("userKeyHash")):
+                    or hashlib.sha256(key.encode()).hexdigest() != body.get("projectKeyHash")):
+                return False
+            if personal:
+                if not local.get("principalId"):
+                    return False
+                device = _saved_device(host, repository, local["projectId"], expected,
+                                       bound_principal=local["principalId"])
+                user = device.get("credential", "")
+            else:
+                user = _project_user_credential(host, local["projectId"], repository, expected)
+            if not user or hashlib.sha256(user.encode()).hexdigest() != body.get("userKeyHash"):
                 return False
             status, actual, _ = _request("GET", "/api/projects/" + urllib.parse.quote(local["projectId"]),
-                timeout=10, extra_headers={"X-AI-Access-Key": key}, fatal_network_errors=False)
-            if status != 200 or not isinstance(actual, dict) or actual.get("project", actual).get("id") != local["projectId"]:
+                timeout=10, extra_headers={"X-AI-Access-Key": key}, fatal_network_errors=False, follow_redirects=False)
+            project = actual.get("project", actual) if isinstance(actual, dict) else None
+            if (status != 200 or not isinstance(project, dict) or project.get("id") != local["projectId"]
+                    or (personal and _project_repository(project) != _repository_target(repository))):
                 return False
             clear_ticket()
             ok({"projectId": local["projectId"], "reused": True, "verified": True}, note="原身份交接已完成，已复用保存的原项目连接。")
@@ -10262,9 +10445,15 @@ def _connect_original_identity(args: argparse.Namespace, host: str, repository: 
                     link = {"projectId": project_id, "projectSlug": result.get("projectSlug"),
                             "principalId": principal_id, "projectKey": project_key,
                             "repository": _repository_identity(repository), "deviceLabel": result.get("deviceLabel")}
+                if personal and (not link or _project_repository(project) != _repository_target(repository)
+                                 or (project_hint and project_hint != project_id)):
+                    die("无法核对设备归属和仓库，未绑定该项目。", code=2)
                 save_user_credential(host, user_key, device=link)
-                _save_local_credentials(host=host, project_id=project_id, project_key=project_key,
-                    project_name=result.get("projectName"), project_slug=result.get("projectSlug"), repository=repository)
+                if personal:
+                    _remember_device(host, project_id, principal_id, repository)
+                else:
+                    _save_local_credentials(host=host, project_id=project_id, project_key=project_key,
+                        project_name=result.get("projectName"), project_slug=result.get("projectSlug"), repository=repository)
                 ack, _, _ = _request("POST", path + "/ack", body={}, timeout=10, extra_headers=headers, fatal_network_errors=False, follow_redirects=False)
                 if ack == 200:
                     clear_ticket()
@@ -10305,7 +10494,7 @@ def cmd_connect(args: argparse.Namespace) -> None:
     """同设备上并发的恢复共用首个连接结果，进程结束自动释放锁。"""
     if (getattr(args, "reconnect", False) or getattr(args, "collaboration", False)) and not getattr(args, "recover", False):
         die("请结合 --recover 使用，保留原项目和账号。", code=1)
-    if any(getattr(args, k, False) for k in ("recover", "device_code", "user_id")):
+    if any(getattr(args, k, False) for k in ("recover", "device_code", "user_id", "from_repository")):
         repo = _repository_identity(_origin_repository())
         raw = str(getattr(args, "host", "") or os.environ.get("CDS_HOST", "")
                   or _connection_context().get("host") or _default_user_credential_host()).strip()
@@ -10361,6 +10550,55 @@ def _connect_locked(args: argparse.Namespace) -> None:
     # Reject an already broken local archive before creating an approval or
     # consuming a one-time delivery. Do not discover it only while saving the key.
     _instance_store()
+    if getattr(args, "from_repository", False):
+        repo = _safe_repository_url(_origin_repository())
+        origin = _repository_target(repo)
+        if not origin or new_project or design_access or getattr(args, "reconnect", False):
+            die("请在已有 Git 仓库核对 origin。按仓库接入不会新建项目或扩大权限。", code=2)
+        configured = _EXPLICIT_CREDENTIAL_ENV.get("CDS_HOST")
+        try:
+            configured_origin = _setup_origin(configured) if configured else None
+        except (TypeError, ValueError):
+            die("环境中的 CDS_HOST 不是有效站点地址，已停止接入。", code=2)
+        if configured_origin and configured_origin != host:
+            die("本机配置和页面指向不同 CDS 站点。未发送接入请求或更改连接。", code=2)
+        if _EXPLICIT_CREDENTIAL_ENV.get("CDS_PROJECT_KEY", ""):
+            die("已配置项目 Key，请先用 setup-check 自检。未申请设备或替换凭据。", code=2)
+        if _read_instance_private("active-instance.json", {}).get("id"):
+            die("已选择 CDS 实例，请先核对原实例，不自动更改连接。", code=2)
+        local = _read_local_credentials_file()
+        context = _connection_context()
+        pending = _pending_identity_request(host, repo, personal=True)
+        if not pending and _pending_identity_request(host, repo):
+            die("工作区还有旧版接入待确认，请先继续原申请。未创建重复请求。", code=2)
+        if any((item.get("host") and str(item["host"]).rstrip("/") != host)
+               or (item.get("repository") and item["repository"] != origin)
+               for item in (context, local, pending)):
+            die("本机站点或仓库不匹配。保留已有授权，未重新申请。", code=2)
+        hints = {x for x in (project_id, context.get("projectId"), local.get("projectId"),
+                             pending.get("projectHint"), _EXPLICIT_CREDENTIAL_ENV.get("CDS_PROJECT_ID")) if x}
+        if len(hints) > 1:
+            die("页面和当前仓库指向不同项目，已停止接入。", code=2)
+        target_id = next(iter(hints), "")
+        if pending:
+            _connect_original_identity(args, host, repo, target_id)
+            return
+        if os.path.lexists(_credentials_path()):
+            if not local.get("projectKey") or not target_id:
+                die("当前工作区有未完成的连接。请先核对原接入，未发起新申请。", code=2)
+            # A pre-existing workspace key must pass the very same read check.
+            args.project, args.host, args.skills = target_id, host, "cds"
+            args.verify_repository = True
+            cmd_setup_check(args)
+            return
+        device = _saved_device(host, repo, target_id, expected_id, bound_principal=local.get("principalId", ""))
+        if device:
+            if target_id and device["projectId"] != target_id:
+                die("项目 ID 与设备绑定不一致，未切换。", code=2)
+            _reuse_device(args, host, repo, device)
+            return
+        _connect_original_identity(args, host, repo, target_id)
+        return
     if recover:
         args._recover_requested = True
         repo = _safe_repository_url(_origin_repository())
@@ -16962,8 +17200,10 @@ def _build_parser() -> argparse.ArgumentParser:
     disk_target.set_defaults(func=cmd_disk)
 
     setup_check = sub.add_parser("setup-check", help="只读验证技能、凭据、目标项目与真实接入")
-    setup_check.add_argument("--host", required=True, help="接入页面指定的 CDS 主机")
-    setup_target = setup_check.add_mutually_exclusive_group(required=True)
+    setup_check.add_argument("--host", help="接入页面指定的 CDS 主机，云端可从 CDS_HOST 读取")
+    setup_check.add_argument("--expected-project", help="云端接入时额外限定来源页面项目 ID，不能用于授予权限")
+    setup_check.add_argument("--verify-repository", action="store_true", help="核对当前 Git origin，仅在项目读验通过后回报接入状态")
+    setup_target = setup_check.add_mutually_exclusive_group()
     setup_target.add_argument("--project", help="目标项目 ID（新建后使用服务端返回的 ID）")
     setup_target.add_argument("--system", action="store_true", help="系统只读任务，不代入项目")
     setup_check.add_argument("--skills", default="cds", help="当前任务需要加载的技能，逗号分隔")
@@ -17513,6 +17753,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     con = sub.add_parser("connect", help="免密发起页面授权并连接当前项目")
     con.add_argument("--host", help="CDS 地址，例如 https://cds.miduo.org")
+    con.add_argument("--from-repository", action="store_true", help="仅匹配当前仓库和本人项目，保存到用户目录；已有项目可用 --project 锁定")
     con_target = con.add_mutually_exclusive_group(required=True)
     con_target.add_argument("--project", help="连接已有项目 ID")
     con_target.add_argument("--recover", action="store_true", help="身份和连接都丢失时，从原仓库自动发起恢复，无需填写项目ID")
@@ -17910,6 +18151,18 @@ def _refresh_installed_skills(args: argparse.Namespace) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
+    # Embedded callers can run several commands in one process. Restore both
+    # views even when instance verification exits before the command runs.
+    previous = {key: os.environ.get(key) for key in _AUTH_ENV_KEYS}
+    explicit = _EXPLICIT_CREDENTIAL_ENV.copy()
+    try:
+        _dispatch_cli(argv)
+    finally:
+        _EXPLICIT_CREDENTIAL_ENV.update(explicit)
+        _restore_auth_env(previous)
+
+
+def _dispatch_cli(argv: list[str] | None) -> None:
     global _TRACE_ID, _HUMAN
     _LOAD_NOTICES.clear()
     parser = _build_parser()
@@ -17920,13 +18173,22 @@ def main(argv: list[str] | None = None) -> None:
     if func is None:
         parser.print_help()
         sys.exit(1)
+    implicit = func is cmd_setup_check and args.project is None and not args.system
+    if func is cmd_setup_check and args.expected_project is not None and (
+            not implicit or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", args.expected_project)):
+        parser.error("--expected-project 仅用于云端自动识别时核对有效项目 ID")
+    if implicit and (args.instance or args.workspace_credential):
+        parser.error("云端自动匹配不能切换实例或引入工作区凭据，请使用明确的项目自检。")
+    if func is cmd_setup_check and args.verify_repository and (args.system or args.design_access):
+        parser.error("核对仓库仅适用于项目自检。")
+    if func is cmd_setup_check and not implicit and not args.host:
+        parser.error("指定项目或系统自检时请保留 --host。")
     if argv is None and __name__ == "__main__":
         _refresh_installed_skills(args)
     workspace_connection = func in (cmd_connect, cmd_init) and not getattr(args, "legacy_env", False)
     # Discovery and connection must work even if the selected host is unavailable or unconfigured.
     if args.cmd in ("instance", "connect") and args.instance:
         parser.error("接入请用 instance connect <实例ID> 或 connect --host <站点>，不与全局 --instance 混用")
-    previous = None
     if args.workspace_credential:
         if args.instance:
             parser.error("--workspace-credential 使用当前工作区绑定，不能同时指定其他 --instance")
@@ -17937,7 +18199,6 @@ def main(argv: list[str] | None = None) -> None:
                 or (func is cmd_connect and args.design_access)
                 or (func in (cmd_design_workspace, cmd_design_board) and not args.as_user)):
             parser.error("--workspace-credential 适用于项目自检、设计、db preview-data、db status/wait 和 operator capabilities/mine")
-        previous = {key: os.environ.get(key) for key in _EXPLICIT_CREDENTIAL_ENV}
         args.workspace_binding = _bind_workspace_credential(args)
     else:
         if func is cmd_design_preview or (func is cmd_scan and args.signals_only):
@@ -17952,13 +18213,15 @@ def main(argv: list[str] | None = None) -> None:
                 _apply_instance(_instance_entry(selected), require_project=False)
         if args.cmd not in ("instance", "connect"):
             selected = args.instance or (None if workspace_connection else _read_instance_private("active-instance.json", {}).get("id"))
+            if selected and not args.instance and (implicit or _EXPLICIT_CREDENTIAL_ENV.get("CDS_PROJECT_KEY", "")):
+                die("已选实例与运行时项目凭据并存，保留原连接。请在独立工作区运行项目自检，未切换身份。", code=2,
+                    extra={"reason": "credential_conflict"})
             if selected:
                 entry = _instance_entry(selected)
                 _apply_instance(entry, require_project=False)
                 if args.instance:
                     # Scoped selection must prove project identity before any existing command can mutate.
                     _check_instance(entry)
-                # Auth inspection reflects the selected host, not a superseded inherited env.
                 for key in _EXPLICIT_CREDENTIAL_ENV:
                     _EXPLICIT_CREDENTIAL_ENV[key] = os.environ.get(key, "")
     try:
@@ -17970,9 +18233,6 @@ def main(argv: list[str] | None = None) -> None:
             # instance choice must not override that newly reported connection.
             _private_instance_file("active-instance.json").unlink(missing_ok=True)
         raise
-    finally:
-        if previous is not None:
-            _restore_auth_env(previous)
 
 
 def _follow_managed_entry() -> None:

@@ -2017,13 +2017,20 @@ public class GatewayDataDomainGuardTests
     {
         var script = ReadRepoFile("exec_dep.sh");
         var refreshStart = script.IndexOf("refresh_gateway_after_compose()", StringComparison.Ordinal);
-        var refreshEnd = script.IndexOf("compose_services_without_gateway()", refreshStart, StringComparison.Ordinal);
+        var refreshEnd = script.IndexOf("wait_for_llmgw_serving_readiness()", refreshStart, StringComparison.Ordinal);
         Assert.True(refreshStart >= 0 && refreshEnd > refreshStart);
         var refresh = script[refreshStart..refreshEnd];
 
-        Assert.Contains("compose_services_without_gateway", script);
-        Assert.Contains("grep -Fvx \"$gateway_service\"", script);
-        Assert.Contains("compose_run up -d --force-recreate $release_services", script);
+        Assert.DoesNotContain("compose_services_without_gateway", script);
+        Assert.Contains("release_services=\"api llmgw llmgw-serve llmgw-serve-b llmgw-web design-opendesign\"", script);
+        var warm = script.IndexOf("compose_run config --format json | handoff start", StringComparison.Ordinal);
+        var drain = script.IndexOf("\n    route_to_relay\n", StringComparison.Ordinal);
+        var isolated = script.IndexOf("release_services=\"--no-deps $release_services\"", StringComparison.Ordinal);
+        var replace = script.IndexOf("compose_run up -d --force-recreate $release_services", StringComparison.Ordinal);
+        var ready = script.IndexOf("\n    handoff ready\n", StringComparison.Ordinal);
+        var switchBack = script.IndexOf("\n  refresh_gateway_after_compose\n", StringComparison.Ordinal);
+        Assert.True(warm > 0 && warm < drain && drain < isolated && isolated < replace &&
+                    replace < ready && ready < switchBack, "先预热和排空，替换应用后再验活、切回网关");
         Assert.Contains("sync_active_gateway_nginx_config", script);
         Assert.Contains("reload_active_gateway", script);
         Assert.Contains("compose_run up -d --no-deps \"$gateway_service\"", script);
@@ -2034,7 +2041,8 @@ public class GatewayDataDomainGuardTests
         Assert.Contains("$active_static_root/current", script);
         Assert.Contains("root /usr/share/nginx/html/current;", ReadRepoFile("deploy/nginx/conf.d/branches/_standalone.conf"));
         Assert.Contains("static-restored-and-public-verified", script);
-        Assert.Contains("Refresh existing DNS resolutions immediately", script);
+        Assert.Contains("handoff rotate", script);
+        Assert.Contains("handoff verify", script);
     }
 
     [Fact]

@@ -75,6 +75,31 @@ describe('发布中心接口', () => {
     expect(again.body).toEqual({ unchanged: true, etag: body.etag, now: expect.any(String) });
   });
 
+  it('来源写清楚：项目总览带着 main 环境现在跑哪一版', async () => {
+    const { body } = await call('GET', '/releases/hub?project=p1');
+    expect(body.main).toMatchObject({ branchId: 'b1', status: 'running', commit: shas[2] });
+    expect((await call('GET', '/releases/hub?project=p2')).body.main).toBeUndefined();
+  });
+
+  it('全部项目：每个项目一行 main → 正式环境；客户环境不算正式环境，没接上的排最后', async () => {
+    const { status, body } = await call('GET', '/releases/overview');
+    expect(status).toBe(200);
+    expect(body.projects.map((row: any) => [row.id, row.state])).toEqual([['p1', 'behind'], ['p2', 'unconnected']]);
+    expect(body.projects[0]).toMatchObject({ others: 2, main: { status: 'running', releasable: true, version: { sha: shas[2], subject: 'fix: 页面' } }, production: { id: 'prod', behind: 2, version: { sha: shas[0] } } });
+    expect(body.recent.map((row: any) => row.runId)).toEqual(['r2', 'r1']);
+    addRun('r3', 'prod', shas[2], 'failed', '2026-11-03T00:00:00.000Z', { errorMessage: '磁盘满了' });
+    expect((await call('GET', '/releases/overview')).body.projects[0]).toMatchObject({ state: 'failed', production: { failure: { runId: 'r3', reason: '磁盘满了' } } });
+    addRun('r4', 'prod', shas[2], 'success', '2026-11-04T00:00:00.000Z');
+    expect((await call('GET', '/releases/overview')).body.projects[0].state).toBe('current');
+  });
+
+  it('全部项目：项目凭证只看得到自己那个项目', async () => {
+    who = { cdsProjectKey: { projectId: 'p2', keyId: 'k' } };
+    const { body } = await call('GET', '/releases/overview');
+    expect(body.projects.map((row: any) => row.id)).toEqual(['p2']);
+    expect(body.recent).toEqual([]);
+  });
+
   it('失败原因：错误里附带的整段输出不重复计数，处理办法用脚本自己写的', () => {
     const tail = 'ssh exec exit=23\n--- stdout(tail) ---\n[拦住] 索引 a 键不同\n[拦住] 索引 b 库里没有\n建议：先迁移索引再重发';
     const logs = ['[拦住] 索引 a 键不同', '[拦住] 索引 b 库里没有', '建议：先迁移索引再重发', tail, `发布脚本执行失败: ${tail}`].map((message, seq) => ({ seq, at: '', level: 'error', message }));

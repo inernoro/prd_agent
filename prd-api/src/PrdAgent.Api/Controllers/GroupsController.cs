@@ -8,6 +8,7 @@ using PrdAgent.Api.Json;
 using PrdAgent.Api.Models.Requests;
 using PrdAgent.Api.Models.Responses;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.Streaming;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
@@ -1133,6 +1134,7 @@ public class GroupsController : ControllerBase
 
         // 关键：先订阅 Channel 再回放 Mongo，避免回放期间的实时事件丢失（subscribe-before-replay 模式）
         // 回放期间 Channel 中积累的事件会在回放后被读取，有 seq 的 message 通过 afterSeq 去重
+        var release = new ReleaseSubscription();
         using var sub = _groupMessageStreamHub.Subscribe(groupId);
         var reader = sub.Reader;
         var lastKeepAliveAt = DateTime.UtcNow;
@@ -1229,6 +1231,7 @@ public class GroupsController : ControllerBase
             // keepalive：避免代理/客户端超时关闭
             if ((DateTime.UtcNow - lastKeepAliveAt).TotalSeconds >= 10)
             {
+                if (release.ShouldReconnect) return;
                 await Response.WriteAsync(": keepalive\n\n", cancellationToken);
                 await Response.Body.FlushAsync(cancellationToken);
                 lastKeepAliveAt = DateTime.UtcNow;

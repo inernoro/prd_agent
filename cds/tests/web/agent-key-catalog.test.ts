@@ -199,7 +199,7 @@ describe('签发前的一句话与列表各栏', () => {
   });
 
   it('环境变量名与 cdscli 读取的一致：项目 Key 与全局 Key 用不同变量', () => {
-    expect(agentKeyEnv({ host: 'https://cds.example', plaintext: 'P', projectId: 'demo' })).toBe('CDS_HOST=https://cds.example\nCDS_PROJECT_ID=demo\nCDS_PROJECT_KEY=P');
+    expect(agentKeyEnv({ host: 'https://cds.example', plaintext: 'P', projectId: 'demo' })).toBe('CDS_HOST=https://cds.example\nCDS_PROJECT_KEY=P');
     expect(agentKeyEnv({ host: 'https://cds.example', plaintext: 'G' })).toBe('CDS_HOST=https://cds.example\nAI_ACCESS_KEY=G');
     const cli = fs.readFileSync(path.resolve(__dirname, '../../../.claude/skills/cds/cli/cdscli.py'), 'utf8');
     for (const name of ['CDS_HOST', 'CDS_PROJECT_ID', 'CDS_PROJECT_KEY', 'AI_ACCESS_KEY']) expect(cli).toContain(`"${name}"`);

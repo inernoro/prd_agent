@@ -2628,6 +2628,7 @@ export function DesignWorkspacePage() {
           initialFrameCode={params.get('frame') ?? undefined}
           initialMinimapOpen={params.get('minimap') === '1'}
           initialPresentScope={params.get('scope') === 'all' ? 'all' : 'sheet'}
+          initialPresentView={params.get('pview') === 'curtain' ? 'curtain' : 'slides'}
           presentReturnToOverview={params.get('from') === 'all'}
           presentMode={boardPresent}
           embedMode
@@ -2638,6 +2639,7 @@ export function DesignWorkspacePage() {
           onTogglePresent={(nextPresent, frameCode, nextSheetId, opts) =>
             onChange({
               mode: nextPresent ? 'present' : '',
+              pview: nextPresent && opts?.view === 'curtain' ? 'curtain' : '',
               frame: frameCode ?? '',
               scope: nextPresent && opts?.scope === 'all' ? 'all' : '',
               from: nextPresent && opts?.fromOverview ? 'all' : '',
@@ -2670,6 +2672,7 @@ export function DesignWorkspacePage() {
           teams={workspace?.libraryOrganization?.teams}
           initialFrameCode={params.get('frame') ?? undefined}
           initialPresentScope={params.get('scope') === 'all' ? 'all' : 'sheet'}
+          initialPresentView={params.get('pview') === 'curtain' ? 'curtain' : 'slides'}
           presentReturnToOverview={params.get('from') === 'all'}
           presentMode
           canWrite={canMutateActiveBoard}
@@ -2685,12 +2688,13 @@ export function DesignWorkspacePage() {
                 : '团队成员')
           }
           panel={boardPanel}
-          onSelectBoard={nextId => onChange({ board: nextId, draft: '', sheet: '', frame: '', mode: '', scope: '', from: '', overview: '', panel: '' })}
+          onSelectBoard={nextId => onChange({ board: nextId, draft: '', sheet: '', frame: '', mode: '', pview: '', scope: '', from: '', overview: '', panel: '' })}
           onOpenPanel={nextPanel => onChange({ panel: nextPanel }, true)}
           onTogglePresent={(nextPresent, frameCode, nextSheetId, opts) => {
             if (nextPresent) {
               onChange({
                 mode: 'present',
+                pview: opts?.view === 'curtain' ? 'curtain' : '',
                 frame: frameCode ?? '',
                 panel: '',
                 overview: '',
@@ -2702,6 +2706,7 @@ export function DesignWorkspacePage() {
               const returnOverview = opts?.fromOverview ?? params.get('from') === 'all';
               onChange({
                 mode: '',
+                pview: '',
                 scope: '',
                 from: '',
                 panel: '',
@@ -2778,6 +2783,7 @@ export function DesignWorkspacePage() {
           initialAllArtifactsOpen={params.get('overview') === '1'}
           onOverviewOpenChange={open => onChange({ overview: open ? '1' : '' }, true)}
           initialPresentScope={params.get('scope') === 'all' ? 'all' : 'sheet'}
+          initialPresentView={params.get('pview') === 'curtain' ? 'curtain' : 'slides'}
           presentReturnToOverview={params.get('from') === 'all'}
           presentMode={false}
           fullscreenMode
@@ -2794,12 +2800,13 @@ export function DesignWorkspacePage() {
                 : '团队成员')
           }
           panel={boardPanel}
-          onSelectBoard={nextId => onChange({ board: nextId, draft: '', sheet: '', frame: '', note: '', minimap: '', mode: '', scope: '', from: '', overview: '', panel: '' })}
+          onSelectBoard={nextId => onChange({ board: nextId, draft: '', sheet: '', frame: '', note: '', minimap: '', mode: '', pview: '', scope: '', from: '', overview: '', panel: '' })}
           onOpenPanel={nextPanel => onChange({ panel: nextPanel, ...(nextPanel ? {} : { note: '' }) }, true)}
           onTogglePresent={(nextPresent, frameCode, nextSheetId, opts) => {
             if (nextPresent) {
               onChange({
                 mode: 'present',
+                pview: opts?.view === 'curtain' ? 'curtain' : '',
                 frame: frameCode ?? '',
                 panel: '',
                 overview: '',
@@ -2811,6 +2818,7 @@ export function DesignWorkspacePage() {
               const returnOverview = opts?.fromOverview ?? params.get('from') === 'all';
               onChange({
                 mode: '',
+                pview: '',
                 scope: '',
                 from: '',
                 panel: '',

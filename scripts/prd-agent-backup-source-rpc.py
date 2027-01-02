@@ -84,13 +84,19 @@ def check_reserve():
 
 
 # Run next to the exporter, not in the pipe reader: a slow offsite connection
-# can block stdout indefinitely. Only this invocation's timeout process owns
-# the dump. It forwards TERM to its group and escalates after five seconds.
+# can block stdout indefinitely. The outer timeout stays live while the
+# guard stops only its own direct child (nice and ionice both exec the dump).
 MEMORY_WATCH = r"""
 set -eu
 export LC_ALL=C
+psi=0
+headroom() {
+    (( available >= $1 * 1024 && available + swap >= $2 * 1024 ))
+}
 check_memory() {
-    local key value unit rest avg available='' swap='' pressure=''
+    local key value unit rest avg pressure=''
+    available=''
+    swap=''
     while read -r key value unit rest; do
         case "$key $unit" in
             "MemAvailable: kB") available=$value ;;
@@ -102,34 +108,110 @@ check_memory() {
     done < /proc/pressure/memory || return 1
     [[ $available =~ ^[0-9]+$ && $swap =~ ^[0-9]+$ && $pressure =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
     # Swap is extra insurance. It cannot substitute for physical memory.
-    (( available >= $1 * 1024 && available + swap >= $2 * 1024 && 10#${pressure%%.*} < 2 ))
+    headroom "$1" "$2" || return 1
+    psi=$((10#${pressure%%.*}))
+    if (( psi >= 2 )); then return 2; fi
+    return 0
 }
+if [[ $0 == backup-handoff ]]; then
+    # No exporter is running here. Keep the runtime floors even while
+    # waiting, then require full admission headroom and a quiet 10 seconds.
+    stable=0
+    for ((sample=0; sample<30; sample++)); do
+        result=0
+        check_memory 256 768 || result=$?
+        if (( result != 0 && result != 2 )); then exit 75; fi
+        if (( sample > 0 && psi < 1 )) && headroom 384 1280; then
+            stable=$((stable + 1))
+            if (( stable == 5 )); then exit 0; fi
+        else
+            stable=0
+        fi
+        sleep 2 || exit 75
+    done
+    exit 75
+fi
 if ! check_memory 384 1280; then
     echo 'memory-guard: admission refused' >&2
     exit 75
 fi
 if (( $# == 0 )); then exit 0; fi
+abort_export() {
+    echo 'memory-guard: stopping this export' >&2
+    exit 75
+}
+paused=0
+stable=0
 "$@" </dev/null &
 child=$!
+# On a hard limit or interruption, never resume a stopped exporter just to
+# terminate it. Only this disposable read-only process can be signalled here.
+trap 'kill -KILL "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true' EXIT
+trap 'exit 75' HUP INT TERM
 while kill -0 "$child" 2>/dev/null; do
-    if ! sleep 2 || ! check_memory 256 768; then
-        echo 'memory-guard: stopping this export' >&2
-        kill -TERM "$child" 2>/dev/null || true
-        wait "$child" || true
-        exit 75
+    sleep 2 || abort_export
+    kill -0 "$child" 2>/dev/null || break
+    result=0
+    check_memory 256 768 || result=$?
+    if (( result != 0 && result != 2 )); then abort_export; fi
+    if (( paused == 0 && result == 2 )); then
+        kill -STOP "$child" 2>/dev/null || abort_export
+        echo 'memory-guard: paused this export' >&2
+        paused=1
+        deadline=$((SECONDS + 60))
+        stable=0
+    elif (( paused )); then
+        if (( SECONDS >= deadline )); then abort_export; fi
+        # Five consecutive two-second samples below 1%. A rebound resets
+        # the streak but never extends the pause or the overall dump budget.
+        if (( psi < 1 )); then stable=$((stable + 1)); else stable=0; fi
+        if (( stable >= 5 )); then
+            kill -CONT "$child" 2>/dev/null || abort_export
+            echo 'memory-guard: resumed this export' >&2
+            paused=0
+        fi
     fi
 done
+trap - EXIT
 wait "$child"
 """
 
 
-def guarded_command(command):
-    return ['bash', '-c', MEMORY_WATCH, 'backup-guard', *command]
+def guarded_command(command, *, handoff=False):
+    return ['bash', '-c', MEMORY_WATCH, 'backup-handoff' if handoff else 'backup-guard', *command]
+
+
+def timed_export(command, seconds):
+    # GNU timeout normally sends CONT to the entire group on expiry. Signal
+    # the guard alone, and kill the exporter even if the guard itself dies.
+    return ['timeout', '--foreground', '--kill-after=5s', str(seconds),
+            *guarded_command(['setpriv', '--pdeathsig', 'KILL', '--', *command])]
 
 
 def require_memory():
     if subprocess.run(guarded_command([]), stdin=subprocess.DEVNULL, timeout=5).returncode:
         raise MemoryError('Backup admission refused')
+
+
+def wait_for_stage(deadline, label):
+    # Charge the wait to this stream, including the last index handoff.
+    check_reserve()
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError('Shared dump budget exhausted')
+    try:
+        result = subprocess.run(guarded_command([], handoff=True), stdin=subprocess.DEVNULL,
+                                timeout=min(60, remaining))
+    except subprocess.TimeoutExpired as exc:
+        if remaining <= 60:
+            raise TimeoutError('Shared dump budget exhausted') from exc
+        raise MemoryError('Backup handoff timed out') from exc
+    if result.returncode:
+        raise MemoryError('Backup handoff refused')
+    check_reserve()
+    if time.monotonic() >= deadline:
+        raise TimeoutError('Shared dump budget exhausted')
+    syslog.syslog(syslog.LOG_INFO, f'prd-agent backup admission stable before {label}')
 
 
 def stream_snapshot(root, output):
@@ -144,17 +226,19 @@ def stream_snapshot(root, output):
             records = {}
             deadline = time.monotonic() + STREAM_DUMP_BUDGET
             for label in STREAM_ORDER:
-                check_reserve()
+                if records:
+                    wait_for_stage(deadline, label)
+                else:
+                    check_reserve()
                 remaining = int(deadline - time.monotonic())
                 if remaining <= 0:
                     raise TimeoutError('Shared dump budget exhausted')
                 database = label if label in DATABASES else 'prdagent'
                 # The archive catalogue must be captured last, after every hot-log pointer.
                 selection = [] if label in DATABASES else ['--collection', 'log_archive_batches']
-                dump = ['timeout', '--kill-after=5s', str(remaining), 'mongodump',
+                dump = ['nice', '-n', '19', 'ionice', '-c', '3', 'mongodump',
                         '--numParallelCollections=1', '--db', database, *selection, '--archive', '--gzip']
-                cmd = ['docker', 'exec', 'prdagent-mongodb',
-                       *guarded_command(['nice', '-n', '19', 'ionice', '-c', '3', *dump])]
+                cmd = ['docker', 'exec', 'prdagent-mongodb', *timed_export(dump, remaining)]
                 (root / (label + '.started')).write_text(dt.datetime.now(dt.timezone.utc).isoformat())
                 h, total = hashlib.sha256(), 0
                 with (root / (label + '.dump.log')).open('xb') as log:
@@ -174,14 +258,21 @@ def stream_snapshot(root, output):
                 records[label + '.archive.gz'] = {'bytes': total, 'sha256': h.hexdigest()}
                 output.write(struct.pack('!I', 0))
                 output.flush()
-            check_reserve()
-            require_memory()
+            wait_for_stage(deadline, 'indexes')
             query = ('const out={};for(const name of ' + json.dumps(DATABASES) + '){'
                      'const d=db.getSiblingDB(name);out[name]=d.getCollectionInfos({type:"collection"})'
                      '.map(c=>({name:c.name,indexes:d.getCollection(c.name).getIndexes()}));}'
                      'print(EJSON.stringify(out));')
-            indexes = subprocess.check_output(['docker', 'exec', 'prdagent-mongodb', 'mongosh',
-                                               '--quiet', '--eval', query], timeout=120)
+            # The container rechecks admission at exec, just like each dump.
+            index_cmd = timed_export(['mongosh', '--quiet', '--eval', query], 120)
+            try:
+                indexes = subprocess.check_output(['docker', 'exec', 'prdagent-mongodb', *index_cmd],
+                                                  stdin=subprocess.DEVNULL, timeout=120)
+            except subprocess.CalledProcessError as exc:
+                if exc.returncode == 75:
+                    raise MemoryError('Memory guard stopped index snapshot') from exc
+                raise
+            check_reserve()
             if set(json.loads(indexes)) != set(DATABASES):
                 raise RuntimeError('Missing index snapshot')
             (root / 'indexes.json').write_bytes(indexes)

@@ -1,4 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import type { Browser } from 'playwright';
 import type { DesignEntry, DesignScope } from '../shared/design-workspace.js';
 import {
@@ -21,10 +23,14 @@ import {
   isBoardVisibleInActorList,
   isDesignBoardLayoutMode,
   materializeBoardWithSheets,
+  normalizeCompareGroup,
+  normalizeCompareLabel,
+  normalizeCompareRole,
   projectBoardLibraryCard,
   normalizeDraftTopicKey,
   parseBoardZipBytes,
   parsePortableDcHtml,
+  pickBoardCoverTarget,
   projectBoardSheetView,
   renderBoardReviewDocumentHtml,
   resolveBoardFrameSrcDoc,
@@ -65,6 +71,7 @@ import type { DesignActor } from './design-workspace.js';
 import { parseDesignScope } from './design-package.js';
 import { PlanningError, planningText, rejectPlanning } from './engineering-planning-input.js';
 import type { ProjectRevisionStore } from './project-revision-store.js';
+import type { ServerEventLogSink } from './server-event-log-store.js';
 
 const MAX_BOARD_SHEETS = 24;
 const MAX_BOARD_FRAMES = 40;
@@ -640,6 +647,27 @@ function sanitizeFrame(
             : undefined;
   const votes = sanitizeVotes(item.votes, previous?.votes);
   const comments = sanitizeComments(item.comments, previous?.comments);
+  const compareGroup =
+    item.compareGroup === null || item.compareGroup === ''
+      ? undefined
+      : item.compareGroup !== undefined
+        ? normalizeCompareGroup(item.compareGroup)
+        : previous?.compareGroup;
+  const compareRole =
+    item.compareRole === null || item.compareRole === ''
+      ? undefined
+      : item.compareRole !== undefined
+        ? normalizeCompareRole(item.compareRole)
+        : previous?.compareRole;
+  let compareLabel: string | undefined;
+  if (item.compareLabel === null || item.compareLabel === '') {
+    compareLabel = undefined;
+  } else if (item.compareLabel !== undefined) {
+    compareLabel = normalizeCompareLabel(item.compareLabel);
+    if (compareLabel) checkNoSecretInHtml(compareLabel);
+  } else {
+    compareLabel = previous?.compareLabel;
+  }
 
   return {
     id: idRaw,
@@ -654,6 +682,9 @@ function sanitizeFrame(
     ...(template ? { template } : {}),
     ...(html !== undefined ? { html } : {}),
     ...(manualPos ? { manualPos: true } : {}),
+    ...(compareGroup ? { compareGroup } : {}),
+    ...(compareRole ? { compareRole } : {}),
+    ...(compareLabel ? { compareLabel } : {}),
     ...(votes ? { votes } : {}),
     ...(comments ? { comments } : {}),
     ...(previous?.updatedAt ? { updatedAt: previous.updatedAt } : {}),
@@ -762,6 +793,51 @@ function sanitizeEdges(raw: unknown, fallback?: DesignBoardEdge[]): DesignBoardE
 // immutable frame, never a whole response, actor permissions or design links.
 // projectBoardLibraryCard detaches these values before returning to a caller.
 const framePreviews = new WeakMap<DesignBoardFrame, Pick<DesignBoardFrame, 'htmlBytes' | 'previewMeta'>>();
+const boardCoverDigests = new WeakMap<DesignBoardEntry, string | null>();
+const BOARD_COVER_RENDER_VERSION = 'v2';
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_IEND_TRAILER = Buffer.from([0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+
+function isValidPngBuffer(buf: Buffer | null | undefined): buf is Buffer {
+  if (!buf || buf.length < 32) return false;
+  if (!buf.subarray(0, 8).equals(PNG_SIGNATURE)) return false;
+  // Verify trailing IEND chunk (allows at most a few trailing padding bytes if any, standard PNG ends directly with IEND+CRC)
+  const tailStart = Math.max(8, buf.length - 16);
+  return buf.indexOf(PNG_IEND_TRAILER, tailStart) >= 8;
+}
+
+export interface DesignBoardCoverHealth {
+  degraded: boolean;
+  consecutiveFailures: number;
+  totalFailures: number;
+  totalSuccesses: number;
+  lastFailureAt?: string;
+  lastFailureReason?: string;
+  lastFailureBoardId?: string;
+}
+
+function computeBoardCoverDigest(board: DesignBoardEntry): string | undefined {
+  const cached = boardCoverDigests.get(board);
+  if (cached !== undefined) return cached ?? undefined;
+  const target = pickBoardCoverTarget(board);
+  if (target.kind === 'empty') {
+    boardCoverDigests.set(board, null);
+    return undefined;
+  }
+  const hasher = createHash('sha256');
+  hasher.update(`${BOARD_COVER_RENDER_VERSION}:${target.kind}:`);
+  const frames = target.kind === 'pair' ? [target.before, target.after] : [target.frame];
+  for (const frame of frames) {
+    hasher.update(
+      `${frame.id}|${frame.code}|${Math.round(frame.width)}x${Math.round(frame.height)}|${frame.template ?? ''}|`,
+    );
+    hasher.update(resolveBoardFrameSrcDoc(frame));
+    hasher.update('\n---\n');
+  }
+  const digest = hasher.digest('hex').slice(0, 16);
+  boardCoverDigests.set(board, digest);
+  return digest;
+}
 
 function summarizeFrameForLibrary(frame: DesignBoardFrame): DesignBoardFrame {
   const comments = frame.comments?.map(({ visualPatch: _patch, ...comment }) => comment);
@@ -799,6 +875,9 @@ function sanitizeFramesForPublicShare(frames: readonly DesignBoardFrame[]): Desi
     height: f.height,
     ...(f.template ? { template: f.template } : {}),
     ...(f.html ? { html: f.html } : {}),
+    ...(f.compareGroup ? { compareGroup: f.compareGroup } : {}),
+    ...(f.compareRole ? { compareRole: f.compareRole } : {}),
+    ...(f.compareLabel ? { compareLabel: f.compareLabel } : {}),
     ...(f.votes?.length
       ? { votes: f.votes.map((v, idx) => ({ actorId: `voter-${idx + 1}`, label: v.label, votedAt: v.votedAt })) }
       : {}),
@@ -1346,6 +1425,17 @@ export class DesignBoardService {
   private readonly cache = new Map<string, BoardProjectState>();
   private readonly coldLoads = new Map<string, Promise<BoardProjectState>>();
   private readonly ephemeralShareSecret = randomBytes(32);
+  private readonly coverMemCache = new Map<string, Buffer>();
+  private readonly coverInFlight = new Map<string, Promise<Buffer | null>>();
+  private coverActiveCount = 0;
+  private readonly coverWaitQueue: Array<() => void> = [];
+  private coverDiskPrunePending = false;
+  private coverConsecutiveFailures = 0;
+  private coverTotalFailures = 0;
+  private coverTotalSuccesses = 0;
+  private coverLastFailureAt?: string;
+  private coverLastFailureReason?: string;
+  private coverLastFailureBoardId?: string;
 
   constructor(
     private readonly store: DesignBoardStore = new InMemoryBoardRevisionStore(),
@@ -1372,10 +1462,62 @@ export class DesignBoardService {
       ) => Promise<unknown>;
       renderSnapshot?: (
         board: DesignBoardEntry,
-        options: { format: 'png' | 'pdf'; background: 'dots' | 'solid'; frameSelector?: string },
+        options: { format: 'png' | 'pdf'; background: 'dots' | 'solid'; frameSelector?: string; coverMode?: boolean },
       ) => Promise<Buffer | null>;
+      /** 可选：草稿真实封面 PNG 磁盘缓存目录 */
+      coverCacheDir?: string;
+      /** 可选：服务端诊断事件日志（记录真实封面降级与故障原因） */
+      serverEventLogStore?: ServerEventLogSink | null;
     } = {},
   ) {}
+
+  getCoverHealth(): DesignBoardCoverHealth {
+    return {
+      degraded: this.coverConsecutiveFailures >= 2,
+      consecutiveFailures: this.coverConsecutiveFailures,
+      totalFailures: this.coverTotalFailures,
+      totalSuccesses: this.coverTotalSuccesses,
+      ...(this.coverLastFailureAt ? { lastFailureAt: this.coverLastFailureAt } : {}),
+      ...(this.coverLastFailureReason ? { lastFailureReason: this.coverLastFailureReason } : {}),
+      ...(this.coverLastFailureBoardId ? { lastFailureBoardId: this.coverLastFailureBoardId } : {}),
+    };
+  }
+
+  private recordCoverDegradation(
+    projectId: string,
+    boardId: string,
+    digest: string,
+    reason: string,
+  ): void {
+    const nowIso = this.nowIso();
+    this.coverConsecutiveFailures += 1;
+    this.coverTotalFailures += 1;
+    this.coverLastFailureAt = nowIso;
+    this.coverLastFailureReason = reason;
+    this.coverLastFailureBoardId = boardId;
+    console.warn('[design-board-cover] cover render degraded', {
+      projectId,
+      boardId,
+      digest,
+      reason,
+      consecutiveFailures: this.coverConsecutiveFailures,
+    });
+    this.deps.serverEventLogStore?.record({
+      category: 'system',
+      severity: this.coverConsecutiveFailures >= 2 ? 'error' : 'warn',
+      source: 'design-board-cover',
+      action: 'design-board.cover-degraded',
+      message: `草稿 ${boardId} 真实封面渲染降级为 Editorial 兜底（${reason}，连续失败 ${this.coverConsecutiveFailures} 次）`,
+      details: {
+        projectId,
+        boardId,
+        digest,
+        reason,
+        consecutiveFailures: this.coverConsecutiveFailures,
+        totalFailures: this.coverTotalFailures,
+      },
+    });
+  }
 
   private nowIso(): string {
     return (this.deps.now ?? (() => new Date()))().toISOString();
@@ -1687,7 +1829,12 @@ export class DesignBoardService {
     if (!state.boards.size) return [];
     const ordered = [...state.boards.values()]
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
-      .map(board => (options?.summary ? projectBoardLibraryCard(board, summarizeFrameForLibrary) : sanitizeBoardForClient(board)));
+      .map(board => {
+        if (!options?.summary) return sanitizeBoardForClient(board);
+        const projected = projectBoardLibraryCard(board, summarizeFrameForLibrary);
+        const coverDigest = computeBoardCoverDigest(board);
+        return coverDigest ? { ...projected, coverDigest } : projected;
+      });
     const designs =
       options?.designs ?? (this.deps.readDesigns ? await this.deps.readDesigns(projectId, actor).catch(() => []) : []);
     const attached = attachBoardDesignReferences(ordered, designs);
@@ -5902,5 +6049,179 @@ export class DesignBoardService {
       mime: 'text/html; charset=utf-8',
       content: toPortableDcHtml(board),
     };
+  }
+
+  private rememberCoverInMem(cacheKey: string, bytes: Buffer): void {
+    const MAX_MEM_COVERS = 64;
+    if (this.coverMemCache.has(cacheKey)) {
+      this.coverMemCache.delete(cacheKey);
+    }
+    this.coverMemCache.set(cacheKey, bytes);
+    while (this.coverMemCache.size > MAX_MEM_COVERS) {
+      const oldest = this.coverMemCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.coverMemCache.delete(oldest);
+    }
+  }
+
+  private coverDiskFilePath(boardId: string, digest: string): string | undefined {
+    const dir = this.deps.coverCacheDir?.trim();
+    if (!dir) return undefined;
+    const safeBoard = boardId.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    const safeDigest = digest.toLowerCase().replace(/[^a-f0-9]/g, '');
+    if (!safeBoard || !safeDigest) return undefined;
+    return path.join(dir, `${safeBoard}-${safeDigest}.png`);
+  }
+
+  private scheduleCoverDiskPrune(): void {
+    const dir = this.deps.coverCacheDir?.trim();
+    if (!dir || this.coverDiskPrunePending) return;
+    this.coverDiskPrunePending = true;
+    const MAX_DISK_COVERS = 240;
+    void (async () => {
+      try {
+        const names = (await readdir(dir)).filter(name => name.endsWith('.png'));
+        if (names.length <= MAX_DISK_COVERS) return;
+        const stats = await Promise.all(
+          names.map(async name => {
+            const full = path.join(dir, name);
+            const info = await stat(full).catch(() => null);
+            return info ? { full, mtimeMs: info.mtimeMs } : null;
+          }),
+        );
+        const valid = stats.filter((row): row is { full: string; mtimeMs: number } => Boolean(row));
+        valid.sort((a, b) => a.mtimeMs - b.mtimeMs);
+        const excess = valid.slice(0, Math.max(0, valid.length - MAX_DISK_COVERS));
+        await Promise.all(excess.map(item => unlink(item.full).catch(() => {})));
+      } catch {
+        /* best-effort cache prune */
+      } finally {
+        this.coverDiskPrunePending = false;
+      }
+    })();
+  }
+
+  async renderBoardCoverPng(
+    projectId: string,
+    actor: DesignActor,
+    rawBoardId: unknown,
+  ): Promise<
+    | { status: 'ok'; bytes: Buffer; digest: string }
+    | { status: 'busy' | 'empty' | 'unavailable'; digest?: string }
+  > {
+    requireRead(actor);
+    const boardId = normalizeBoardId(rawBoardId);
+    const state = await this.load(projectId);
+    const found = state.boards.get(boardId);
+    if (!found) rejectPlanning(404, 'board_not_found', `未找到设计草稿 ${boardId}`);
+    checkDraftTarget(actor, projectId, found);
+    const digest = computeBoardCoverDigest(found!);
+    if (!digest) return { status: 'empty' };
+
+    const cacheKey = `${found!.id}:${digest}`;
+    const memHit = this.coverMemCache.get(cacheKey);
+    if (memHit) {
+      this.rememberCoverInMem(cacheKey, memHit);
+      return { status: 'ok', bytes: memHit, digest };
+    }
+
+    const diskPath = this.coverDiskFilePath(found!.id, digest);
+    if (diskPath) {
+      const diskBytes = await readFile(diskPath).catch(() => null);
+      if (isValidPngBuffer(diskBytes)) {
+        this.rememberCoverInMem(cacheKey, diskBytes);
+        return { status: 'ok', bytes: diskBytes, digest };
+      }
+      if (diskBytes) {
+        // Remove corrupted or truncated partial cache file instead of serving it
+        await unlink(diskPath).catch(() => {});
+      }
+    }
+
+    const renderer = this.deps.renderSnapshot;
+    if (!renderer) {
+      return { status: 'unavailable', digest };
+    }
+
+    const existing = this.coverInFlight.get(cacheKey);
+    if (existing) {
+      const bytes = await existing;
+      return bytes ? { status: 'ok', bytes, digest } : { status: 'unavailable', digest };
+    }
+
+    const MAX_CONCURRENT_COVERS = 2;
+    const MAX_QUEUED_COVERS = 12;
+    if (this.coverActiveCount >= MAX_CONCURRENT_COVERS && this.coverWaitQueue.length >= MAX_QUEUED_COVERS) {
+      return { status: 'busy', digest };
+    }
+
+    // Reserve concurrency slot synchronously before awaiting to prevent overshoot under burst arrivals
+    let waitForSlot: Promise<void> | undefined;
+    if (this.coverActiveCount < MAX_CONCURRENT_COVERS) {
+      this.coverActiveCount += 1;
+    } else {
+      waitForSlot = new Promise<void>(resolve => {
+        this.coverWaitQueue.push(resolve);
+      });
+    }
+
+    const boardForRender = sanitizeBoardForClient(found!);
+    const task = (async (): Promise<Buffer | null> => {
+      if (waitForSlot) {
+        await waitForSlot;
+      }
+      try {
+        const bytes = await renderer(boardForRender, {
+          format: 'png',
+          background: 'solid',
+          coverMode: true,
+        });
+        const rawLen = bytes?.length ?? 0;
+        if (isValidPngBuffer(bytes)) {
+          this.coverConsecutiveFailures = 0;
+          this.coverTotalSuccesses += 1;
+          this.rememberCoverInMem(cacheKey, bytes);
+          if (diskPath && this.deps.coverCacheDir) {
+            await mkdir(this.deps.coverCacheDir, { recursive: true }).catch(() => {});
+            const tmpPath = `${diskPath}.${randomBytes(4).toString('hex')}.tmp`;
+            try {
+              await writeFile(tmpPath, bytes);
+              await rename(tmpPath, diskPath);
+            } catch {
+              await unlink(tmpPath).catch(() => {});
+            }
+            this.scheduleCoverDiskPrune();
+          }
+          return bytes;
+        }
+        this.recordCoverDegradation(
+          projectId,
+          found!.id,
+          digest,
+          rawLen > 0 ? `invalid_png_bytes(${rawLen})` : 'empty_renderer_output',
+        );
+        return null;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.slice(0, 160) : 'renderer_exception';
+        this.recordCoverDegradation(projectId, found!.id, digest, msg || 'renderer_exception');
+        return null;
+      } finally {
+        const nextWaiter = this.coverWaitQueue.shift();
+        if (nextWaiter) {
+          // Transfer slot atomically to queued waiter without decrementing active count
+          nextWaiter();
+        } else {
+          this.coverActiveCount = Math.max(0, this.coverActiveCount - 1);
+        }
+      }
+    })();
+
+    this.coverInFlight.set(cacheKey, task);
+    try {
+      const bytes = await task;
+      return bytes ? { status: 'ok', bytes, digest } : { status: 'unavailable', digest };
+    } finally {
+      this.coverInFlight.delete(cacheKey);
+    }
   }
 }

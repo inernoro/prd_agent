@@ -573,14 +573,14 @@ export interface ApiLogPreviewItem {
   apiSummary?: string;
 }
 
-/**
- * 预览将要采集的 API 日志
- */
-export type PreviewApiLogsContract = () => Promise<ApiResponse<{
+export interface ApiLogPreview {
   totalCount: number;
   errorCount: number;
   items: ApiLogPreviewItem[];
-}>>;
+}
+
+/** 预览当前可采集的 API 日志。提交时由服务端重新核对采集范围。 */
+export type PreviewApiLogsContract = (signal?: AbortSignal) => Promise<ApiResponse<ApiLogPreview>>;
 
 // ========== 分享链接 ==========
 

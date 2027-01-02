@@ -601,6 +601,7 @@ export function createBootstrapRouter(deps: BootstrapRouterDeps): Router {
       // archive is below the server minimum, without misreporting its actual version.
       res.status(outdated ? 503 : 200).json({
         version: AGENT_SETUP_VERSION,
+        projectReadReceipt: 'v1',
         minCliVersion,
         cliVersion,
         ...(!outdated && info?.skillUpdate ? { skillUpdate: info.skillUpdate } : {}),

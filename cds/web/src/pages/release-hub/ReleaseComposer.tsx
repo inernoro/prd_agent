@@ -11,7 +11,7 @@ import { Dialog, DialogBody, DialogContent } from '@/components/ui/dialog';
 import { apiRequest } from '@/lib/api';
 import { ReleasePreviewCard } from '@/pages/release-center/ReleasePreviewCard';
 import { DialogFoot, DialogHead, Pill, Section, Segmented, calmOpen, SHEET } from './dialogKit';
-import { findVersion, latestReleasable, looseHit, newerBy, orderNumber, shortSha, versionName, type ComposerIntent, type CreatedOrder, type HubData, type HubEnvironment, type HubVersion, type PreflightEnv } from './hubModel';
+import { errorText, findVersion, latestReleasable, looseHit, newerBy, orderNumber, shortSha, versionName, type ComposerIntent, type CreatedOrder, type HubData, type HubEnvironment, type HubVersion, type PreflightEnv } from './hubModel';
 
 type Order = 'all' | 'internal-first' | 'one-by-one';
 
@@ -74,7 +74,7 @@ export function ReleaseComposer({ data, intent, onClose, onCreated }: {
     const timer = window.setTimeout(() => {
       void apiRequest<{ environments: PreflightEnv[] }>('/api/releases/orders/preflight', { method: 'POST', body: { projectId: data.project.id, commit, envIds: picked } })
         .then((res) => { if (alive) setChecks({ key, envs: res.environments }); })
-        .catch((err) => { if (alive) setError(err instanceof Error ? err.message : String(err)); });
+        .catch((err) => { if (alive) setError(errorText(err)); });
     }, 250);
     return () => { alive = false; window.clearTimeout(timer); };
   }, [key, commit, picked, data.project.id]);
@@ -96,17 +96,17 @@ export function ReleaseComposer({ data, intent, onClose, onCreated }: {
         trigger: intent.trigger ?? 'manual', source: intent.source,
       } });
       onCreated(res.order);
-    } catch (err) { setError(err instanceof Error ? err.message : String(err)); setSubmitting(false); }
+    } catch (err) { setError(errorText(err)); setSubmitting(false); }
   };
 
   const groups: Array<[string, HubEnvironment[]]> = [['内部', data.environments.filter((e) => e.group === 'internal')], ['客户', data.environments.filter((e) => e.group === 'customer')]];
   const num = (n: number) => <span className="mr-1.5 font-normal text-muted-foreground">{n}</span>;
-  const INPUT = 'h-9 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/60 max-sm:h-[3.25rem] max-sm:text-[1.1765rem]';
+  const INPUT = 'h-9 w-full rounded-md cds-bl-fill px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/60';
   const warnCount = ready ? ready.reduce((n, pf) => n + pf.items.filter((i) => i.status === 'warn').length, 0) : 0;
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent frame onOpenAutoFocus={calmOpen} className={`${SHEET} cds-surface-raised cds-hairline max-w-3xl outline-none`} style={{ width: 'calc(100% - 1rem)', height: 'round(down, min(90dvh, 58rem), 1px)' }}>
+      <DialogContent frame onOpenAutoFocus={calmOpen} className={`${SHEET} cds-surface-raised max-w-3xl outline-none`} style={{ width: 'calc(100% - 1rem)', height: 'round(down, min(90dvh, 58rem), 1px)' }}>
         <DialogHead title={intent.trigger === 'promote' ? '提升到更多环境' : intent.trigger === 'retry' ? '重发' : '新建发布'}
           desc="一个版本发到多个环境：可以分波、每波之后观察，也可以排到今晚。" />
         {/* 一栏从上往下：版本 → 环境 → 顺序 → 时间 → 备注 → 这些环境能不能发 → 会上线什么。先把要选的选完，检查结果紧挨着底栏的「开始发布」。检查放在选项上面时，结果回来、块变高会把下面的选项挤走。以前左右两栏，左边堆满选项、右边只有检查，一边重一边空 */}
@@ -115,13 +115,13 @@ export function ReleaseComposer({ data, intent, onClose, onCreated }: {
             <Section title={<span>{num(1)}版本</span>} aside="新的在上" className="order-1">
               {known.length > 12 ? <input type="search" value={findVer} onChange={(e) => setFindVer(e.target.value)} placeholder="搜版本号、提交、说明或分支名" aria-label="搜版本" className={INPUT} data-version-search /> : null}
               {data.versionsNote ? <p className="text-xs text-warn">{data.versionsNote}</p> : null}
-              <div className="flex max-h-48 scroll-py-1 flex-col divide-y divide-[hsl(var(--hairline))] overflow-y-auto rounded-lg border border-[hsl(var(--hairline))]" role="radiogroup" aria-label="选择版本">
+              <div className="flex max-h-48 scroll-py-1 flex-col gap-0.5 overflow-y-auto rounded-lg bg-[hsl(var(--surface-sunken)/0.6)]" role="radiogroup" aria-label="选择版本" data-mobile-sheet-list>
                 {!versionGroups.length ? <p className="px-3 py-3 text-xs text-muted-foreground">{findVer ? '没有符合的版本。' : '还没有能发的版本：先在分支页部署一次。'}</p> : null}
                 {versionGroups.map(([title, list]) => [
                   title ? <p key={`h-${title}`} className="bg-[hsl(var(--surface-sunken))]/60 px-3 py-1 text-xs text-muted-foreground">{title}</p> : null,
                   ...list.map((ver) => (
                   <button key={`${title}${ver.sha}`} type="button" role="radio" aria-checked={commit === ver.sha} onClick={() => setCommit(ver.sha)} data-version={ver.short} disabled={!ver.releasable} title={ver.blockedReason}
-                    className="flex min-h-10 min-w-0 shrink-0 items-center gap-3 px-3 text-left text-sm outline-none hover:bg-[hsl(var(--surface-sunken))] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 aria-checked:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent max-sm:min-h-[3.25rem]">
+                    className="flex min-h-10 min-w-0 shrink-0 items-center gap-3 px-3 text-left text-sm outline-none hover:bg-[hsl(var(--surface-sunken))] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 aria-checked:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent">
                     <span className={`h-3.5 w-3.5 shrink-0 rounded-full border ${commit === ver.sha ? 'border-[0.25rem] border-primary' : 'border-[hsl(var(--hairline-strong))]'}`} aria-hidden />
                     {/* 手机上两行：版本号 + 哈希 + 在几处线上，下面一行是说明；不再挤成一行把说明截成三个字 */}
                     <span className="flex min-w-0 flex-1 items-center gap-3 max-sm:flex-wrap max-sm:gap-x-2 max-sm:gap-y-0.5 max-sm:py-2">
@@ -147,18 +147,18 @@ export function ReleaseComposer({ data, intent, onClose, onCreated }: {
                   <div key={label} className="flex flex-col gap-1.5">
                     <div className="flex items-center justify-between text-xs text-muted-foreground">
                       <span>{label}</span>
-                      <button type="button" aria-label={`${list.every((e) => picked.includes(e.id)) ? '全不选' : '全选'}${label.split(' ')[0]}环境`} className="min-h-7 rounded px-1.5 outline-none hover:text-foreground max-sm:min-h-[3.25rem] max-sm:px-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60" onClick={() => {
+                      <button type="button" aria-label={`${list.every((e) => picked.includes(e.id)) ? '全不选' : '全选'}${label.split(' ')[0]}环境`} className="rh-link min-h-7 rounded px-1.5 outline-none hover:text-foreground max-sm:px-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60" onClick={() => {
                         const ids = list.map((e) => e.id); const all = ids.every((id) => picked.includes(id));
                         setPicked((cur) => (all ? cur.filter((id) => !ids.includes(id)) : [...new Set([...cur, ...ids])]));
                       }}>{list.every((e) => picked.includes(e.id)) ? '全不选' : '全选'}</button>
                     </div>
-                    {/* 手机上一组环境是一张细线分隔的表（和发布框的「发到」一样），不再一个环境一个框 */}
-                    <div className="grid gap-1.5 sm:grid-cols-2 max-sm:gap-0 max-sm:divide-y max-sm:divide-[hsl(var(--hairline))] max-sm:overflow-hidden max-sm:rounded-xl max-sm:border max-sm:border-[hsl(var(--hairline))]">
+                    {/* 一组环境一块浅底，选中的那格染浅橙；不一个环境一个框 */}
+                    <div className="grid gap-0.5 rounded-xl bg-[hsl(var(--surface-sunken)/0.6)] p-1 sm:grid-cols-2">
                       {list.map((env) => {
                         const d = direction(data, env, commit);
                         const on = picked.includes(env.id);
                         return (
-                          <label key={env.id} data-pick-env={env.id} className={`flex min-h-11 min-w-0 cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-1.5 transition-colors max-sm:min-h-[3.5rem] max-sm:rounded-none max-sm:border-0 max-sm:px-3.5 ${on ? 'border-primary/50 bg-primary/5' : 'border-[hsl(var(--hairline))] hover:border-[hsl(var(--hairline-strong))]'}`}>
+                          <label key={env.id} data-pick-env={env.id} className={`flex min-h-11 min-w-0 cursor-pointer items-center gap-2.5 rounded-lg px-3 py-1.5 transition-colors ${on ? 'bg-primary/10' : 'hover:bg-[hsl(var(--surface-raised)/0.7)]'}`}>
                             <input type="checkbox" className="h-4 w-4 shrink-0 accent-[hsl(var(--primary))] max-sm:h-5 max-sm:w-5" checked={on} onChange={() => toggle(env.id)} />
                             <span className="min-w-0 flex-1 truncate text-sm font-medium">{env.name}</span>
                             {env.approval ? <Pill tone="muted">审批</Pill> : null}
@@ -177,7 +177,7 @@ export function ReleaseComposer({ data, intent, onClose, onCreated }: {
                 options={([['all', '一起发'], ['internal-first', '先内部，再客户'], ['one-by-one', '一个一个发']] as const).map(([id, label]) => ({ value: id, label, attrs: { 'data-order-mode': id } }))} />
               {plan.waves.length > 1 ? (
                 <label className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">每波之后观察
-                  <select value={observeMin} onChange={(e) => setObserveMin(Number(e.target.value))} className="h-8 rounded-md border border-input bg-background px-2 text-sm text-foreground max-sm:h-[3.25rem]">
+                  <select value={observeMin} onChange={(e) => setObserveMin(Number(e.target.value))} className="h-8 rounded-md cds-bl-fill px-2 text-sm text-foreground">
                     <option value={0}>不观察</option><option value={10}>10 分钟</option><option value={30}>30 分钟</option>
                   </select>
                   再继续；任何一个环境失败，后面的波次自动停下。
@@ -208,8 +208,8 @@ export function ReleaseComposer({ data, intent, onClose, onCreated }: {
             <section aria-label="发布前检查" className="order-6 flex flex-col gap-2" data-preflight={ready ? 'ready' : picked.length ? 'loading' : 'empty'}>
               <h3 className="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold"><span>{num(5)}这些环境能不能发</span>
                 {ready ? (blocked.length ? <Pill tone="bad" icon={<X />}>{blocked.length} 个会被拦住</Pill> : warnCount ? <Pill tone="warn" icon={<AlertTriangle />}>都能发 · {warnCount} 条提醒（不拦）</Pill> : <Pill tone="ok" icon={<Check />}>都能发</Pill>) : null}</h3>
-              {!picked.length ? <p className="text-xs text-muted-foreground">先选环境。</p> : !ready ? <div role="status" className="space-y-2 rounded-lg border border-[hsl(var(--hairline))] p-3 text-xs text-muted-foreground">正在做发布前检查…{picked.map((id) => <div key={id} className="cds-loading-skeleton-line h-3 w-3/5" />)}</div> : (
-                <ul className="flex flex-col divide-y divide-[hsl(var(--hairline))] rounded-lg border border-[hsl(var(--hairline))]">
+              {!picked.length ? <p className="text-xs text-muted-foreground">先选环境。</p> : !ready ? <div role="status" className="space-y-2 rounded-lg bg-[hsl(var(--surface-sunken)/0.6)] p-3 text-xs text-muted-foreground">正在做发布前检查…{picked.map((id) => <div key={id} className="cds-loading-skeleton-line h-3 w-3/5" />)}</div> : (
+                <ul className="flex flex-col gap-0.5 rounded-lg bg-[hsl(var(--surface-sunken)/0.6)]">
                   {ready.map((pf) => {
                     const env = data.environments.find((e) => e.id === pf.envId)!;
                     const bad = pf.items.some((i) => i.status === 'fail' && i.blocking);
@@ -220,7 +220,7 @@ export function ReleaseComposer({ data, intent, onClose, onCreated }: {
                         <div className="flex min-h-7 items-center justify-between gap-2">
                           <span className="flex min-w-0 items-center gap-2"><span className="truncate text-sm font-medium">{env.name}</span>
                             {bad ? <Pill tone="bad" icon={<X />}>会被拦住</Pill> : pf.skip ? <Pill tone="muted" icon={<Minus />}>跳过</Pill> : <Pill tone={notes.length ? 'warn' : 'ok'} icon={notes.length ? <AlertTriangle /> : <Check />}>{pass}/{pf.items.length} 项通过</Pill>}</span>
-                          {bad ? <Button size="sm" variant="outline" className="scroll-my-4" onClick={() => toggle(pf.envId)} data-action="drop-env">移出这次</Button> : null}
+                          {bad ? <Button size="sm" variant="soft" className="scroll-my-4" onClick={() => toggle(pf.envId)} data-action="drop-env">移出这次</Button> : null}
                         </div>
                         {notes.length ? (
                           <ul className="flex flex-col gap-1">{notes.map((i) => (
@@ -240,7 +240,7 @@ export function ReleaseComposer({ data, intent, onClose, onCreated }: {
               <div className="order-7 flex min-h-[18rem] min-w-0 flex-col gap-1.5">
                 {going.length > 1 ? (
                   <label className="flex items-center gap-2 text-xs text-muted-foreground">看哪个环境的变化
-                    <select value={previewTarget} onChange={(e) => setPreviewEnv(e.target.value)} className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground max-sm:h-[3.25rem]">
+                    <select value={previewTarget} onChange={(e) => setPreviewEnv(e.target.value)} className="h-8 rounded-md cds-bl-fill px-2 text-xs text-foreground">
                       {going.map((e) => <option key={e.id} value={e.id}>{e.name}（{versionName(data, e.commit)}）</option>)}
                     </select>
                   </label>
@@ -258,8 +258,8 @@ export function ReleaseComposer({ data, intent, onClose, onCreated }: {
             {error ? <span role="alert" className="mt-0.5 block text-xs text-bad">{error}</span> : null}
           </p>
           <span className="flex gap-2 max-sm:grid max-sm:grid-cols-[auto_1fr]">
-            <Button variant="ghost" className="max-sm:h-[3.25rem] max-sm:px-5" onClick={onClose}>取消</Button>
-            <Button className="max-sm:h-[3.25rem] max-sm:rounded-xl max-sm:text-[1.1rem]" onClick={() => void submit()} disabled={!ready || !commit || !going.length || blocked.length > 0 || submitting} data-action="submit-order">
+            <Button variant="ghost" className=" max-sm:px-5" onClick={onClose}>取消</Button>
+            <Button className=" max-sm:rounded-xl" onClick={() => void submit()} disabled={!ready || !commit || !going.length || blocked.length > 0 || submitting} data-action="submit-order">
               {submitting ? <CircleDot className="animate-spin [animation-timing-function:steps(12,end)]" /> : null}{when === 'tonight' ? '排进计划' : '开始发布'}
             </Button>
           </span>

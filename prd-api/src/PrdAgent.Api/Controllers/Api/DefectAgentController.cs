@@ -1780,12 +1780,8 @@ public class DefectAgentController : ControllerBase
 
         // 查询用户最近 10 分钟内的请求日志（最多 20 条）
         var tenMinutesAgo = DateTime.UtcNow.AddMinutes(-10);
-        var recentLogs = await _db.ApiRequestLogs
-            .Find(x => x.UserId == userId && x.ClientId == clientId && x.StartedAt >= tenMinutesAgo)
-            .SortByDescending(x => x.StartedAt)
-            .Limit(20)
-            .Project(x => new { x.StartedAt, x.Method, x.Path, x.StatusCode, x.DurationMs, x.ErrorCode, x.ApiSummary })
-            .ToListAsync(ct);
+        var recentLogs = await ApiLogQueries.DefectLogsAsync(_db.ApiRequestLogs, userId, clientId,
+            tenMinutesAgo, attachment: false, ct);
 
         // 过滤错误日志
         var errorLogs = recentLogs.Where(x => x.StatusCode >= 400).ToList();
@@ -5918,12 +5914,8 @@ public class DefectAgentController : ControllerBase
 
             // 1. 查询用户最近 10 分钟内的请求日志（最多 20 条）
             var tenMinutesAgo = DateTime.UtcNow.AddMinutes(-10);
-            var recentLogs = await _db.ApiRequestLogs
-                .Find(x => x.UserId == userId && x.ClientId == clientId && x.StartedAt >= tenMinutesAgo)
-                .SortByDescending(x => x.StartedAt)
-                .Limit(20)
-                .Project<ApiRequestLog>(ApiLogQueries.ReplayProjection())
-                .ToListAsync(ct);
+            var recentLogs = await ApiLogQueries.DefectLogsAsync(_db.ApiRequestLogs, userId, clientId,
+                tenMinutesAgo, attachment: true, ct);
 
             if (!recentLogs.Any())
             {

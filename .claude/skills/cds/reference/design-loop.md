@@ -28,10 +28,14 @@ $CLI design board template --project <项目 ID> --framework FW-CDS-UI --title "
 # 3. 基于模板编写 1 张基准 + 1~3 张对比方向 HTML 后，逐张跑 9 道框架合规门禁（零告警通过）
 $CLI design board validate --project <项目 ID> --framework FW-CDS-UI --file /tmp/demo-1a.html --strict
 
-# 4. 新建项目草稿并推入画框与版本标记，文件夹只选已有目录
+# 4. 新建项目草稿并推入画框与版本标记，文件夹只选已有目录；若为新旧对照优化，务必附带 --compare-group / --compare-role / --compare-label 自动激活顶栏一键卷帘滑动针对比
+#    【同尺度同视口建议】同组 before 与 after 应保持相同 width×height、相同取景范围（同为整页或同为局部特写）与基准字号，避免原始稿给放大局部而新稿给全屏导致卷帘划过时产生错愕感。
 $CLI design board create --project <项目 ID> --title "<Demo 标题>" --layout grid --empty
-$CLI design board put-frame <BRD-XXXX> --project <项目 ID> --code 1a --title "基准方案" --file /tmp/demo-1a.html \
-  --width 1280 --height 800 --definition "这块屏幕解决什么" --approach "核心交互做法" --tradeoff "取舍与边界" \
+$CLI design board put-frame <BRD-XXXX> --project <项目 ID> --code 01-home-before --title "首页现状" --file /tmp/01-home-before.html \
+  --width 1440 --height 900 --compare-group home --compare-role before --compare-label "首页首屏 · 去横线对比"
+$CLI design board put-frame <BRD-XXXX> --project <项目 ID> --code 02-home-after --title "首页改造后" --file /tmp/02-home-after.html \
+  --width 1440 --height 900 --compare-group home --compare-role after --compare-label "首页首屏 · 去横线对比" \
+  --definition "这块屏幕解决什么" --approach "核心交互做法" --tradeoff "取舍与边界" \
   --tag-version "V1 基准初稿"
 
 # 5. 查看历史版本、基于指定版本续改提交或手动回滚

@@ -80,15 +80,15 @@ function ProgressRow({ step, running }: { step: FoldedStep; running: boolean }):
   const pct = total ? Math.round((done / total) * 100) : 0;
   const finished = !running || done >= total;
   return (
-    <div className="my-1.5 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] px-2.5 py-2" aria-label={`${label}进度`} data-progress={`${done}/${total}`}>
-      <div className="mb-1.5 flex items-center justify-between gap-2 text-[0.6875rem]">
+    <div className="my-1.5 rounded-md bg-[hsl(var(--surface-raised))] px-2.5 py-2" aria-label={`${label}进度`} data-progress={`${done}/${total}`}>
+      <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
         <span className="text-foreground">{label}</span>
         <span className="text-muted-foreground">{done}/{total}{finished ? ' · 完成' : ''}</span>
       </div>
       <div className="h-1 overflow-hidden rounded bg-[hsl(var(--surface-sunken))]" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done}>
         <div className={`h-full rounded transition-[width] duration-300 motion-reduce:transition-none ${finished ? 'bg-ok' : 'bg-primary'}`} style={{ width: `${pct}%` }} />
       </div>
-      {step.redraws > 0 ? <p className="mt-1.5 text-[0.6875rem] text-muted-foreground">终端重画 {step.redraws} 行已合并为当前画面</p> : null}
+      {step.redraws > 0 ? <p className="mt-1.5 text-xs text-muted-foreground">终端重画 {step.redraws} 行已合并为当前画面</p> : null}
     </div>
   );
 }
@@ -101,18 +101,18 @@ function KeyLines({ lines, onJump }: { lines: FoldedLine[]; onJump?: (line: Fold
   const sorted = [...lines].sort((a, b) => Number(b.tone === 'error') - Number(a.tone === 'error'));
   const shown = open ? sorted : sorted.slice(0, 3);
   return (
-    <section aria-label="关键行" data-key-lines={lines.length} className={`shrink-0 border-b px-3.5 py-2 border-l-4 border-b-[hsl(var(--hairline))] bg-[hsl(var(--surface-raised))] ${bad ? 'border-l-bad' : 'border-l-warn'}`}>
+    <section aria-label="关键行" data-key-lines={lines.length} className={`mx-2 mb-1 shrink-0 rounded-lg max-sm:mx-0 px-3 py-2 ${bad ? 'bg-bad-soft' : 'bg-warn-soft'}`}>
       <div className="mb-1 flex items-center justify-between gap-2">
-        <span className={`flex items-center gap-1.5 text-[0.6875rem] font-semibold ${bad ? 'text-bad' : 'text-warn'}`}>
+        <span className={`flex items-center gap-1.5 text-xs font-semibold ${bad ? 'text-bad' : 'text-warn'}`}>
           <AlertTriangle className="h-3.5 w-3.5" />关键行 {lines.length}
         </span>
         {lines.length > 3 ? (
-          <button type="button" className="text-[0.6875rem] text-muted-foreground hover:text-foreground" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          <button type="button" className="rh-link text-xs text-muted-foreground hover:text-foreground" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
             {open ? '收起' : `还有 ${lines.length - 3} 条`}
           </button>
         ) : null}
       </div>
-      <ul className="flex flex-col gap-0.5 cds-ident text-[0.6875rem] leading-[1.6]">
+      <ul className="flex flex-col gap-0.5 cds-ident text-xs leading-[1.6]">
         {shown.map((line) => (
           <li key={`${line.seq}-${line.text}`} className="flex min-w-0 gap-2">
             <button type="button" className={`min-w-0 break-words text-left hover:underline ${TONE[line.tone]}`} onClick={() => onJump?.(line)}>
@@ -138,10 +138,12 @@ export interface ReleaseLogPanelProps {
   truncatedBefore?: number;
   emptyText?: string;
   compact?: boolean;
+  /** 外面已经写了失败原因时，不在这里再列一遍关键行 */
+  noKeyLines?: boolean;
 }
 
 export function ReleaseLogPanel(props: ReleaseLogPanelProps): JSX.Element {
-  const { logs, steps, running, label, following, onToggleFollow, onOpenRaw, truncatedBefore, emptyText, compact } = props;
+  const { logs, steps, running, label, following, onToggleFollow, onOpenRaw, truncatedBefore, emptyText, compact, noKeyLines } = props;
   const order = useMemo(() => steps.map((s) => s.id), [steps]);
   const folded = useMemo(() => foldReleaseLogs(logs, order), [logs, order]);
   const stepOf = useMemo(() => new Map(folded.steps.map((s) => [s.id, s])), [folded]);
@@ -168,17 +170,17 @@ export function ReleaseLogPanel(props: ReleaseLogPanelProps): JSX.Element {
   };
 
   const header = (
-    <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-[hsl(var(--hairline)/0.6)] px-3.5 py-2.5">
+    <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3.5 py-2.5">
       <span className="flex min-w-0 items-baseline gap-2">
-        <span className="cds-ident text-[0.6875rem] uppercase tracking-[0.14em] text-muted-foreground">{label}</span>
+        <span className="cds-ident text-xs uppercase tracking-[0.14em] text-muted-foreground">{label}</span>
         {folded.rawCount > 0 ? (
-          <span className="truncate text-[0.6875rem] text-muted-foreground" title="原文按终端还原：光标上移后重画的行合并成最后一屏，原文仍完整保留">
+          <span className="truncate text-xs text-muted-foreground" title="原文按终端还原：光标上移后重画的行合并成最后一屏，原文仍完整保留">
             {folded.lineCount} 行{folded.redraws > 0 ? ` · 已合并 ${folded.redraws} 行重画` : ''}
           </span>
         ) : null}
       </span>
-      <span className="flex flex-wrap items-center gap-2 [&>button]:h-6 [&>button]:rounded-md [&>button]:border [&>button]:border-[hsl(var(--hairline))] [&>button]:px-2.5 [&>button]:text-[0.6875rem]">
-        <button type="button" data-action="open-raw" onClick={onOpenRaw} disabled={logs.length === 0} className="text-muted-foreground hover:text-foreground disabled:opacity-40">原文</button>
+      <span className="flex flex-wrap items-center gap-2 [&>button]:h-7 [&>button]:rounded-md [&>button]:bg-[hsl(var(--surface-raised))] [&>button]:px-2.5 [&>button]:text-[0.8125rem]">
+        <button type="button" data-action="open-raw" onClick={onOpenRaw} disabled={logs.length === 0} className="rh-link text-muted-foreground hover:text-foreground disabled:opacity-40">原文</button>
         {running ? (
           <button type="button" onClick={onToggleFollow} aria-pressed={following} className={following ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}>
             {following ? '跟随最新' : '已暂停跟随'}
@@ -189,7 +191,7 @@ export function ReleaseLogPanel(props: ReleaseLogPanelProps): JSX.Element {
   );
 
   const truncatedNote = truncatedBefore && truncatedBefore > 1 ? (
-    <p className="mb-2 rounded border border-[hsl(var(--hairline))] px-2 py-1.5 text-[0.6875rem] text-muted-foreground">
+    <p className="mb-2 rounded px-2 py-1.5 text-xs text-muted-foreground">
       开头 {truncatedBefore - 1} 行没有留下来，这里从第 {truncatedBefore} 行开始。
     </p>
   ) : null;
@@ -208,10 +210,10 @@ export function ReleaseLogPanel(props: ReleaseLogPanelProps): JSX.Element {
   })();
 
   return (
-    <section data-release-log-panel className="cds-hairline flex min-h-0 flex-1 flex-col overflow-hidden rounded-[0.875rem] border bg-[hsl(var(--surface-sunken))]">
+    <section data-release-log-panel className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl bg-[hsl(var(--surface-sunken))]">
       {header}
-      <KeyLines lines={folded.keyLines} onJump={jump} />
-      <div ref={scrollRef} onScroll={onScroll} className={`min-h-0 flex-1 overflow-auto px-3.5 py-2.5 cds-ident text-[0.7188rem] leading-[1.75] ${compact ? '' : 'max-xl:max-h-[30rem]'}`}>
+      {noKeyLines ? null : <KeyLines lines={folded.keyLines} onJump={jump} />}
+      <div ref={scrollRef} onScroll={onScroll} className={`min-h-0 flex-1 overflow-auto px-3.5 py-2.5 cds-ident text-xs leading-[1.75] ${compact ? '' : 'max-xl:max-h-[30rem]'}`}>
         {body}
       </div>
     </section>
@@ -223,14 +225,14 @@ function StepCards({ folded, steps, running, current }: { folded: ReturnType<typ
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const stepOf = new Map(folded.steps.map((s) => [s.id, s]));
   return (
-    <ol className="flex flex-col gap-1.5 font-sans" aria-label="执行步骤">
+    <ol data-mobile-sheet-list className="flex flex-col gap-1.5 font-sans" aria-label="执行步骤">
       {steps.map((meta) => {
         const step = stepOf.get(meta.id);
         const expanded = open[meta.id] ?? (meta.id === current && (meta.state === 'running' || meta.state === 'failed'));
         const summary = summarizeStep(step, meta.state === 'failed');
         const visible = step ? (expanded ? step.lines.slice(-40) : []) : [];
         return (
-          <li key={meta.id} data-step={meta.id} data-state={meta.state} className={`rounded-[0.625rem] border ${meta.state === 'failed' ? 'border-bad/40' : meta.state === 'running' ? 'border-primary/30 bg-primary/[0.05]' : 'border-[hsl(var(--hairline))]'}`}>
+          <li key={meta.id} data-step={meta.id} data-state={meta.state} className={`rounded-lg ${meta.state === 'failed' ? 'bg-bad-soft' : meta.state === 'running' ? 'bg-primary/[0.06]' : 'hover:bg-[hsl(var(--surface-raised)/0.7)]'}`}>
             <button type="button" aria-expanded={expanded} disabled={!step} onClick={() => setOpen((cur) => ({ ...cur, [meta.id]: !expanded }))}
               className="flex w-full min-w-0 items-start gap-2.5 rounded-[0.625rem] px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 disabled:cursor-default">
               <span className="mt-0.5 shrink-0"><StepIcon state={meta.state} /></span>
@@ -238,15 +240,15 @@ function StepCards({ folded, steps, running, current }: { folded: ReturnType<typ
                 <span className="flex items-center gap-2 text-xs font-medium">{meta.label}
                   {step?.redraws ? <span className="font-normal text-muted-foreground">· 合并重画 {step.redraws} 行</span> : null}
                 </span>
-                {!expanded && summary ? <span className="mt-0.5 block truncate cds-ident text-[0.6875rem] text-muted-foreground">{summary}</span> : null}
-                {!step && meta.command ? <span className="mt-0.5 block truncate cds-ident text-[0.6875rem] text-muted-foreground">{meta.command}</span> : null}
+                {!expanded && summary ? <span className="mt-0.5 block truncate cds-ident text-xs text-muted-foreground">{summary}</span> : null}
+                {!step && meta.command ? <span className="mt-0.5 block truncate cds-ident text-xs text-muted-foreground">{meta.command}</span> : null}
               </span>
-              <span className="shrink-0 cds-ident text-[0.6875rem] text-muted-foreground">{meta.durationMs === undefined ? '' : spanText(meta.durationMs)}</span>
+              <span className="shrink-0 cds-ident text-xs text-muted-foreground">{meta.durationMs === undefined ? '' : spanText(meta.durationMs)}</span>
               {step ? (expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />) : <span className="w-3.5" />}
             </button>
             {expanded && step ? (
-              <div className="border-t border-[hsl(var(--hairline)/0.6)] px-3 py-2 cds-ident text-[0.7188rem] leading-[1.75]">
-                {step.lines.length > visible.length ? <p className="mb-1 text-[0.6875rem] text-muted-foreground">前 {step.lines.length - visible.length} 行在原文里</p> : null}
+              <div className="px-3 py-2 cds-ident text-xs leading-[1.75]">
+                {step.lines.length > visible.length ? <p className="mb-1 text-xs text-muted-foreground">前 {step.lines.length - visible.length} 行在原文里</p> : null}
                 <StepLines step={step} lines={visible} offset={step.lines.length - visible.length} running={running && meta.state === 'running'} />
               </div>
             ) : null}

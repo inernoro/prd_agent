@@ -46,6 +46,19 @@ const FRAME_ITEM_SCHEMA = {
     width: { type: 'number' },
     height: { type: 'number' },
     html: { type: 'string' },
+    compareGroup: {
+      type: 'string',
+      description: '可选：前后对照分组标识（如 home、cards、mobile），同组内 before 与 after 画框自动配对开启「卷帘滑动针对比」（建议同组保持相同 width×height 与同尺度取景，避免一边局部放大、一边整页全屏造成卷帘视觉错愕）',
+    },
+    compareRole: {
+      type: 'string',
+      enum: ['before', 'after'],
+      description: '可选：画面在对照关系中的角色（before 现状旧版 / after 改造新版）',
+    },
+    compareLabel: {
+      type: 'string',
+      description: '可选：对照场景中文标题（如「首页首屏去横线」），展示在卷帘对比顶栏与底部组条',
+    },
     connectFrom: { type: 'string' },
     edgeLabel: { type: 'string' },
     note: {
@@ -283,6 +296,19 @@ export const DESIGN_BOARD_MCP_TOOLS = [
         width: { type: 'number', description: '视口宽度（桌面推荐 1280 或 1440，移动 9:16 推荐 390 或 375）' },
         height: { type: 'number', description: '视口高度（桌面推荐 800 或 900，移动 9:16 推荐 844 或 812）' },
         html: { type: 'string', description: '完整自包含 HTML5 源码（不含任何密钥）' },
+        compareGroup: {
+          type: 'string',
+          description: '可选：前后对照分组标识（如 home、cards、mobile），同组 before/after 自动生成卷帘滑动针对比组（建议同组保持相同 width×height 与同尺度取景，避免一边局部放大、一边整页全屏造成卷帘视觉错愕）',
+        },
+        compareRole: {
+          type: 'string',
+          enum: ['before', 'after'],
+          description: '可选：当前画面在对照关系中的角色（before 现状旧版 / after 改造新版）',
+        },
+        compareLabel: {
+          type: 'string',
+          description: '可选：对照场景中文标题（如「首页首屏去横线」），用于卷帘对比顶栏与组切换栏',
+        },
         connectFrom: { type: 'string', description: '可选：从哪张画框代号拉出一条流程箭头连向本画框' },
         edgeLabel: { type: 'string', description: '可选：流程连线标签文字' },
         note: {

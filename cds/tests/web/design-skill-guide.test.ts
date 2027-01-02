@@ -176,14 +176,15 @@ describe('设计页技能指南与新人全链路教程', () => {
     expect(assistHtml).toContain('复制提示词交给 Agent');
   });
 
-  it('草稿卡片缩略图强化波点辨识度、列表模式消除单字头像圆圈与重复时间并同行四列对齐、怎么做流程环消除悬停灰框', () => {
+  it('草稿卡片升级为方案 A+ 叠纸卡真实封面、列表模式消除单字头像圆圈与重复时间并同行四列对齐、怎么做流程环消除悬停灰框', () => {
     const librarySrc = readFileSync(
       resolve(__dirname, '../../web/src/pages/design-workspace/DesignLibrary.tsx'),
       'utf8',
     );
-    // 1. 草稿缩略图波点加密加重（10x10 间距、r=1.15、不再叠乘 opacity=0.45 冲淡）
-    expect(librarySrc).toContain('width="10" height="10"');
-    expect(librarySrc).toContain('r="1.15"');
+    // 1. 草稿缩略图已从旧版波点线框升级为方案 A+ 叠纸卡 + 真实封面叠层，并通过 LibraryCoverStage 按可视区域懒挂载
+    expect(librarySrc).toContain('className="db-stack-stage"');
+    expect(librarySrc).toContain('className="db-paper-deck"');
+    expect(librarySrc).toContain('<BoardRealCoverOverlay');
     expect(librarySrc).not.toContain('opacity="0.45"');
     // 2. 列表模式不再渲染无意义单字首字母圆圈，且 .dw-card-provenance 不再重复打印第二份更新时间
     expect(librarySrc).not.toContain('className="dw-card-person"');

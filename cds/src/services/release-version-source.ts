@@ -5,7 +5,7 @@
  * 提交号：它必须在 CDS 上部署成功过、通过过验收，或者在本项目某个环境真的上过线。
  * 没有任何运行证据的提交一律不可发，并说清原因。
  */
-import type { BranchEntry, CdsConfig } from '../types.js';
+import type { BranchEntry, CdsConfig, Project } from '../types.js';
 import type { ReleaseBatchSource } from '../domain/release-batch.js';
 import type { StateService } from './state.js';
 import { buildPreviewUrlForProject } from './comment-template.js';
@@ -29,6 +29,19 @@ export function releasePreviewUrl(state: StateService, branch: BranchEntry, conf
   if (!host) return '';
   const project = branch.projectId ? state.getProject(branch.projectId) : undefined;
   return buildPreviewUrlForProject(host, branch.branch, project, branch.projectId).url || '';
+}
+
+/** 项目主干在 CDS 上的那个环境：发布的来源。没有部署过主干就是 undefined。 */
+export function mainEnvironment(state: StateService, project: Project, config?: PreviewDomainConfig) {
+  const name = project.gitDefaultBranch || 'main';
+  const branch = state.getBranchesForProject(project.id).find(row => row.branch === name);
+  if (!branch) return undefined;
+  const commit = branchTip(branch);
+  return {
+    branchId: branch.id, status: branch.status, ...(FULL_SHA.test(commit) ? { commit } : {}),
+    ...(branch.lastDeployAt ? { deployedAt: branch.lastDeployAt } : {}),
+    previewUrl: releasePreviewUrl(state, branch, config) || undefined,
+  };
 }
 
 export interface ReleaseVersionIndex { resolve(commitSha: string): ReleasableVersion }

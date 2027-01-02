@@ -36,6 +36,10 @@ class StreamTests(unittest.TestCase):
         self.mem.write_text('MemAvailable: 524288 kB\nSwapFree: 1048576 kB\n')
         self.psi.write_text('some avg10=5.01 avg60=4.91\nfull avg10=0.03 avg60=0.01\n')
         monitor = rpc.MEMORY_WATCH.replace('/proc/meminfo', str(self.mem)).replace('/proc/pressure/memory', str(self.psi))
+        self.fixture_watch = monitor
+        # Skip wall-clock delays only in the host handoff probe. The export
+        # watchdog and interrupt tests below still use real processes/signals.
+        monitor = 'if [[ $0 == backup-handoff ]]; then sleep() { :; }; fi\n' + monitor
         for setting, value in [('BASE', self.root), ('SOURCE_LOCK', self.lock), ('MEMORY_WATCH', monitor)]:
             arg = patch.object(rpc, setting, value)
             arg.start()
@@ -102,7 +106,9 @@ class StreamTests(unittest.TestCase):
         self.assertLess(rpc.STREAM_DUMP_BUDGET + 120, 12 * 3600)
         with patch.object(rpc, 'RESERVE', 0), patch.object(rpc, 'STREAM_DUMP_BUDGET', 100), \
                 patch.object(rpc, 'time') as timer:
-            timer.monotonic.side_effect = [0, 10, 70, 100]
+            # 90s left for the first dump, 10s stabilizing at the next
+            # handoff, then 30s left. No time to even poll for a third.
+            timer.monotonic.side_effect = [0, 10, 60, 70, 70, 100]
             wire = io.BytesIO()
             with self.assertRaises(TimeoutError):
                 rpc.stream_snapshot(self.source, wire)
@@ -111,8 +117,92 @@ class StreamTests(unittest.TestCase):
         for seconds in [90, 30]:
             size = int.from_bytes(wire.getvalue()[:4], 'big')
             payload = gzip.decompress(wire.getvalue()[4:4 + size])
-            self.assertIn(('timeout --kill-after=5s ' + str(seconds) + ' mongodump').encode(), payload)
+            self.assertIn(('timeout --foreground --kill-after=5s ' + str(seconds) + ' bash -c ' + rpc.MEMORY_WATCH
+                           + ' backup-guard setpriv --pdeathsig KILL -- nice -n 19 ionice -c 3 mongodump').encode(),
+                          payload)
             wire = io.BytesIO(wire.getvalue()[size + 8:])
+
+    def run_handoff(self, samples):
+        # Each simulated 2s tick updates the same Linux fixtures used by
+        # the real shell guard. The first measurement always sees high PSI.
+        self.mem.write_text('MemAvailable: 524288 kB\nSwapFree: 1048576 kB\n')
+        self.psi.write_text('full avg10=2.72\n')
+        (self.root / 'ticks').write_text(''.join(f'{a} {s} {p}\n' for a, s, p in samples))
+        driver = r'''
+exec 3<ticks
+sleep() {
+    [[ $1 == 2 ]] || exit 90
+    read -r a s p <&3 || exit 91
+    printf 'MemAvailable: %s kB\nSwapFree: %s kB\n' "$a" "$s" > meminfo
+    printf 'full avg10=%s\n' "$p" > pressure
+    echo tick >&2
+}
+'''
+        with patch.object(rpc, 'MEMORY_WATCH', driver + self.fixture_watch):
+            cmd = rpc.guarded_command([], handoff=True)
+        proc = subprocess.run(cmd, cwd=self.root, timeout=4, capture_output=True)
+        self.assertEqual(proc.stdout, b'')
+        return proc.returncode, proc.stderr.count(b'tick')
+
+    def test_handoff_requires_five_quiet_samples_with_full_admission_capacity(self):
+        good = (393216, 917504, '0.99')
+        for rebound in [(524288, 1048576, '1.00'), (524288, 1048576, '2.72'),
+                        (393215, 1048576, '0.01'), (393216, 917503, '0.01')]:
+            self.assertEqual(self.run_handoff([good] * 4 + [rebound] + [good] * 5), (0, 10))
+
+    def test_handoff_never_extends_deadline_or_waits_below_runtime_floors(self):
+        for bad in [(262143, 1048576, '2.72'), (524288, 262143, '0.01'),
+                    ('?', 1048576, '0.00'), (524288, 1048576, '?')]:
+            self.assertEqual(self.run_handoff([bad]), (75, 1))
+        self.assertEqual(self.run_handoff([(524288, 1048576, '2.01')] * 30), (75, 30))
+
+    def test_no_partial_success_when_handoff_times_out_before_admin_or_indexes(self):
+        real_run = subprocess.run
+        for fail_at in (2, 4):
+            seen = []
+
+            def run(cmd, **kwargs):
+                if 'backup-handoff' in cmd:
+                    seen.append(kwargs['timeout'])
+                    if len(seen) == fail_at:
+                        raise subprocess.TimeoutExpired(cmd, kwargs['timeout'])
+                return real_run(cmd, **kwargs)
+
+            root = self.root / f'failed-{fail_at}'
+            with patch.object(rpc, 'RESERVE', 0), patch.object(subprocess, 'run', side_effect=run), \
+                    self.assertRaises(MemoryError):
+                rpc.stream_snapshot(root, io.BytesIO())
+            self.assertEqual(seen, [60] * fail_at)
+            self.assertEqual(len(list(root.glob('*.completed'))), fail_at)
+            self.assertEqual(len(list(root.glob('*.started'))), fail_at)
+            self.assertEqual((root / 'status').read_text().strip(), 'failed')
+            self.assertEqual((root / 'failure').read_text().strip(), 'memory-guard')
+            self.assertIn('no restore receipt', self.alert.call_args.args[1])
+            for name in ('indexes.json', 'stream.json', 'offsite-restored.json'):
+                self.assertFalse((root / name).exists())
+
+    def test_handoff_rechecks_disk_and_shared_deadline_before_launch(self):
+        with patch.object(rpc, 'check_reserve', side_effect=[None, RuntimeError('low disk')]), \
+                self.assertRaisesRegex(RuntimeError, 'low disk'):
+            rpc.wait_for_stage(time.monotonic() + 90, 'admin')
+        with patch.object(rpc, 'RESERVE', 0), patch.object(rpc, 'time') as timer, \
+                patch.object(subprocess, 'run', wraps=subprocess.run) as run, self.assertRaises(TimeoutError):
+            timer.monotonic.side_effect = [10, 11]
+            rpc.wait_for_stage(11, 'indexes')
+        self.assertEqual(run.call_args.kwargs['timeout'], 1)
+
+    def test_container_can_still_refuse_indexes_after_stable_host_samples(self):
+        refused = subprocess.CalledProcessError(75, 'index guard')
+        with patch.object(rpc, 'RESERVE', 0), patch.object(subprocess, 'check_output', side_effect=refused) as index, \
+                self.assertRaises(MemoryError):
+            rpc.stream_snapshot(self.source, io.BytesIO())
+        args = index.call_args.args[0]
+        self.assertEqual(args[:3], ['docker', 'exec', 'prdagent-mongodb'])
+        self.assertEqual(args[3:], rpc.timed_export(['mongosh', '--quiet', '--eval', args[-1]], 120))
+        self.assertEqual(index.call_args.kwargs['timeout'], 120)
+        self.assertEqual((self.source / 'failure').read_text().strip(), 'memory-guard')
+        self.assertFalse((self.source / 'stream.json').exists())
+        self.assertFalse((self.source / 'offsite-restored.json').exists())
 
     def test_memory_gate_refuses_pressure_and_missing_telemetry_before_dump(self):
         self.mem.write_text('MemTotal:  3745456 kB\nMemAvailable:   393216 kB\nSwapFree:     917504 kB\n')
@@ -135,8 +225,7 @@ class StreamTests(unittest.TestCase):
 
     def test_monitor_stops_only_its_child_even_with_a_blocked_output_pipe(self):
         marker = self.root / 'child'
-        command = rpc.guarded_command(['timeout', '--kill-after=5s', '15', 'bash', '-c',
-            'echo $$ > "$1"; exec yes backup', 'dump', str(marker)])
+        command = rpc.timed_export(['bash', '-c', 'echo $$ > "$1"; exec yes backup', 'dump', str(marker)], 15)
         with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
             for _ in range(150):
                 if marker.is_file() and marker.stat().st_size:
@@ -149,10 +238,100 @@ class StreamTests(unittest.TestCase):
             with self.assertRaises(ProcessLookupError):
                 os.kill(pid, 0)
 
+    def paused_dump(self, budget='15'):
+        # Advance one sample at a time. Real signals, process state and outer timeout.
+        self.step = self.root / 'step'
+        self.mem.write_text('MemAvailable: 524288 kB\nSwapFree: 1048576 kB\n')
+        self.psi.write_text('full avg10=0.03\n')
+        driver = r'''
+sleep() {
+    while [[ ! -f ready ]]; do command sleep .01; done
+    if [[ -f done ]]; then command sleep .05; return; fi
+    echo "$child" > step.tmp
+    mv step.tmp step
+    while [[ ! -f tick ]]; do command sleep .01; done
+    SECONDS=$((SECONDS + $(cat tick)))
+    rm tick
+}
+'''
+        dump = ('import pathlib, time, os, signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+                'signal.signal(signal.SIGCONT, lambda *_: pathlib.Path("continued").touch())\n'
+                'os.write(1, bytes([0]))\npathlib.Path("ready").touch()\n'
+                'while not pathlib.Path("done").exists(): time.sleep(.01)\nos.write(1, bytes([255]))')
+        with patch.object(rpc, 'MEMORY_WATCH', driver + rpc.MEMORY_WATCH):
+            cmd = rpc.timed_export([os.sys.executable, '-c', dump], budget)
+        proc = subprocess.Popen(cmd, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.addCleanup(proc.communicate, timeout=22)
+        self.await_step()
+        self.pid = int(self.step.read_text())
+        self.advance('2.00')
+        self.await_step()
+        self.assert_stopped()
+        return proc
+
+    def await_step(self):
+        for _ in range(300):
+            if self.step.exists():
+                return
+            time.sleep(.01)
+        self.fail('memory monitor did not request the next sample')
+
+    def advance(self, pressure, seconds=2):
+        self.psi.write_text(f'full avg10={pressure}\n')
+        self.step.unlink()
+        tmp = self.root / 'tick.tmp'
+        tmp.write_text(str(seconds))
+        tmp.rename(self.root / 'tick')
+
+    def assert_stopped(self):
+        self.assertEqual(int(self.step.read_text()), self.pid)
+        for _ in range(100):
+            if Path(f'/proc/{self.pid}/stat').read_text().split()[2] == 'T':
+                return
+            time.sleep(.01)
+        self.fail('exporter still running during pressure')
+
+    def test_transient_pressure_pauses_then_resumes_the_same_binary_stream(self):
+        proc = self.paused_dump()
+        for psi in ['1.72', *(['0.95'] * 4), '1.00', *(['0.23'] * 4)]:
+            self.advance(psi)
+            self.await_step()
+            self.assert_stopped()
+        (self.root / 'done').touch()
+        self.advance('0.99')
+        out, err = proc.communicate(timeout=5)
+        self.assertEqual((proc.returncode, out), (0, b'\x00\xff'))
+        self.assertTrue((self.root / 'continued').is_file())
+        self.assertEqual(err.count(b'paused this export'), 1)
+        self.assertEqual(err.count(b'resumed this export'), 1)
+
+    def test_stopped_dump_aborts_on_pressure_deadline_hard_limits_and_bad_metrics(self):
+        for seconds, available, swap, psi in [(60, 524288, 1048576, '2.11'), (2, 250000, 1048576, '2.00'),
+                                             (2, 524288, 0, '0.00'), (2, 524288, 1048576, '?')]:
+            proc = self.paused_dump()
+            self.mem.write_text(f'MemAvailable: {available} kB\nSwapFree: {swap} kB\n')
+            self.advance(psi, seconds)
+            out, err = proc.communicate(timeout=5)
+            self.assertEqual(proc.returncode, 75)
+            self.assertIn(b'memory-guard: stopping', err)
+            self.assertNotIn(b'resumed', err)
+            self.assertNotIn(b'\xff', out)
+            self.assertFalse((self.root / 'continued').exists())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(self.pid, 0)
+            (self.root / 'ready').unlink()
+
+    def test_outer_budget_expires_while_dump_is_stopped(self):
+        proc = self.paused_dump('3')
+        proc.communicate(timeout=10)
+        self.assertEqual(proc.returncode, 124)
+        self.assertFalse((self.root / 'continued').exists())
+        with self.assertRaises(ProcessLookupError):
+            os.kill(self.pid, 0)
+
     def test_monitored_pipe_preserves_binary_output_and_failure_code(self):
         for code in [0, 17]:
-            cmd = rpc.guarded_command(['timeout', '--kill-after=5s', '10', 'bash', '-c',
-                                       r'printf "\\000\\377"; exit "$1"', 'dump', str(code)])
+            cmd = rpc.timed_export(['bash', '-c', r'printf "\\000\\377"; exit "$1"', 'dump', str(code)], 10)
             proc = subprocess.run(cmd, capture_output=True, timeout=7)
             self.assertEqual(proc.returncode, code)
             self.assertEqual(proc.stdout, bytes([0, 255]))

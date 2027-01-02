@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.Streaming;
 using PrdAgent.Core.Models;
 using Xunit;
 
@@ -96,6 +97,8 @@ public sealed class CdsFilmRendererTests
     [InlineData("standby")]
     [InlineData("cancel")]
     [InlineData("binary")]
+    [InlineData("handoff-idle")]
+    [InlineData("handoff-busy")]
     public async Task PairedRendererNeedsStorageReadinessAndOnlyExchangesControlFrames(string scenario)
     {
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -123,7 +126,10 @@ public sealed class CdsFilmRendererTests
         using var delivery = new QuickCreationFilmDelivery(null!, storage.Object, cache, NullLogger<QuickCreationFilmDelivery>.Instance);
         var gateway = new CdsFilmRenderer(config, NullLogger<CdsFilmRenderer>.Instance, storage.Object, delivery, clock);
         server.UseWebSockets();
-        server.Run(gateway.AcceptAsync);
+        var marker = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        using var renewal = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.ReadWrite, 1, FileOptions.DeleteOnClose);
+        void Renew() => File.SetLastWriteTimeUtc(marker, DateTime.UtcNow.AddMinutes(1));
+        server.Run(context => gateway.AcceptAsync(context, new ReleaseSubscription(marker)));
         await server.StartAsync(ct);
         var client = server.GetTestServer().CreateWebSocketClient();
         var address = new Uri("ws://localhost/connect");
@@ -182,6 +188,14 @@ public sealed class CdsFilmRendererTests
         var run = new DesignArtifactRun { Id = "run", UserId = "owner", QuickCreationPublishedSiteId = Guid.NewGuid().ToString("N") };
         var version = QuickCreationFilmDelivery.Version(run);
         run.BrowserFilmDeliveryVersion = version;
+        if (scenario == "handoff-idle")
+        {
+            Renew();
+            Assert.Equal(WebSocketMessageType.Close, (await peer.ReceiveAsync(buffer.AsMemory(), ct)).MessageType);
+            Assert.Equal(WebSocketCloseStatus.NormalClosure, peer.CloseStatus);
+            Assert.False(gateway.Connected);
+            return;
+        }
         if (scenario == "standby")
         {
             Assert.False(gateway.Enabled);
@@ -194,6 +208,7 @@ public sealed class CdsFilmRendererTests
         if (!cover) cos.Setup(s => s.SignPart(version, FilmPart.Aac)).Returns("read-audio");
         using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var task = gateway.RenderAsync(run, "data:image/webp;base64,AAAA", cover ? 2 : null, caller.Token);
+        if (scenario == "handoff-busy") Renew();
         clock.Seconds = 600;
         Assert.False(gateway.OfflineFor(TimeSpan.FromMinutes(2)));
         Assert.Equal(409, (await gateway.RenderAsync(run, null, 0, ct)).Status);
