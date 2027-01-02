@@ -321,4 +321,62 @@ describe('从转发记录到页面', () => {
   it('一天按北京时间切', () => {
     expect(new Date(dayStart(Date.UTC(2026, 11, 20, 17))).toISOString()).toBe('2026-12-20T16:00:00.000Z');
   });
+
+  it('短随机分享码和 NanoID 会归一成 :id，常规业务路由词不被误伤', () => {
+    expect(normalizePath('/s/wp/gL2dWVxI_jel')).toBe('/s/wp/:id');
+    expect(normalizePath('/s/wp/NxC7R-rRxyNg')).toBe('/s/wp/:id');
+    expect(normalizePath('/share/K9x2mP4q')).toBe('/share/:id');
+    for (const keep of ['/StubManage/GetStubHistories', '/order/pageList', '/api/OrderListV2', '/api/oauth2Callback', '/api/sha256Hash', '/api/v2ApiClient']) {
+      expect(normalizePath(keep), keep).toBe(keep);
+    }
+  });
+
+  it('提供项目只读总览、待积累样本、统计周期与结构化筛选报告（含防爆内存上限）', async () => {
+    const s = setup();
+    s.hit('/Order/List', 1800, 15);
+    s.hit('/Order/List', 1800, 5, 'imp-main', { status: 503 });
+    s.hit('/Order/New', 120, 2);
+    s.hit('/gw/logs', 900, 8, 'imp-main', { site: 'llmgw' });
+    await s.recorder.flush();
+
+    const P2 = { ...P, sites: [{ id: 'llmgw', name: 'LLM Gateway' }] };
+    const ov = await s.service.overview([P2], true);
+    expect(ov.cycle?.verifySamples).toBe(5);
+    expect(ov.cycle?.nowSamples).toBe(20);
+    expect(ov.pendingSamples?.map(x => [x.key, x.n])).toEqual([['GET /Order/New', 2]]);
+    const listItem = ov.items.find(i => i.key === 'GET /Order/List')!;
+    expect(listItem.visits30d).toBe(15);
+    expect(listItem.errors30d).toBe(5);
+    expect(listItem.causeTag).toBe('伴随报错');
+
+    const det = await s.service.detail(P2, 'GET /Order/List', true, 'https://cds.test');
+    expect(det.metrics?.visits30d).toBe(15);
+    expect(det.metrics?.errors30d).toBe(5);
+    expect(det.metrics?.errorRate).toBe(25);
+    expect(det.brief).toContain('cdscli speed verify');
+    expect(det.brief).toContain('影响了哪些指标');
+
+    const app = express();
+    app.use('/api', createSpeedRouter({
+      service: s.service,
+      projects: () => [P2],
+      canEditStandards: () => false,
+      host: () => 'https://cds.test',
+      access: (_req, id) => ({ read: id === 'imp' ? P2 : null, write: false }),
+    }));
+    const server = createServer(app);
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
+    try {
+      const projOv = await (await fetch(`${base}/projects/imp/speed/overview`)).json() as SpeedOverview;
+      expect(projOv.items).toHaveLength(2);
+      const reportJson = await (await fetch(`${base}/projects/imp/speed/report?format=json&site=llmgw`)).json() as { summary: { slow: number }; cases: { key: string }[] };
+      expect(reportJson.summary.slow).toBe(1);
+      expect(reportJson.cases.map(c => c.key)).toEqual(['llmgw GET /gw/logs']);
+      expect((await fetch(`${base}/projects/imp/speed/report?kind=bogus`)).status).toBe(400);
+    } finally {
+      server.close();
+      await s.recorder.close();
+    }
+  });
 });

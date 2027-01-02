@@ -68,6 +68,9 @@ export class SpeedRecorder {
     const report = parsePageReport(raw);
     if (!report) return false;
     const minute = Math.floor(this.now() / 60_000);
+    if (this.reports.size > 500) {
+      for (const [id, q] of this.reports) if (q.minute !== minute) this.reports.delete(id);
+    }
     const quota = this.reports.get(branchId);
     if (quota?.minute === minute && quota.n >= MAX_REPORTS_PER_MINUTE) return false;
     this.reports.set(branchId, { minute, n: quota?.minute === minute ? quota.n + 1 : 1 });
@@ -114,7 +117,7 @@ export class SpeedRecorder {
       try { await this.sink.write([...batch.values()]); } catch (error) {
         for (const [id, old] of batch) {
           const cur = this.rows.get(id);
-          if (!cur) { this.rows.set(id, old); continue; }
+          if (!cur) { if (this.rows.size < MAX_ROWS) this.rows.set(id, old); continue; }
           for (const k of ['n', 'err', 'bytes', 'ttfb', 'kb', 'reqs'] as const) cur[k] += old[k];
           for (const [b, c] of Object.entries(old.h)) cur.h[b] = (cur.h[b] ?? 0) + c;
           cur.last = [...old.last, ...cur.last].slice(-NOW_SAMPLES);

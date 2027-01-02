@@ -1,11 +1,25 @@
-import { MIN_SAMPLES, fmtDay, fmtMs, systemId, type SpeedItem } from '../../../../src/shared/speed';
-import { fasterBy, nameOf, overBar, overText, pips, splitPath } from './speed-view';
+import { Clock3 } from 'lucide-react';
+import { MIN_SAMPLES, fmtDay, fmtMs, speedKindName, systemId, type PendingSample, type SpeedItem } from '../../../../src/shared/speed';
+import { clock, fasterBy, fmtVisitsCount, nameOf, overBar, overText, pips, splitPath } from './speed-view';
 
 interface RowsProps { items: SpeedItem[]; /** 系统编号对名字；只看一个系统时不用写。 */ names?: Map<string, string>; onOpen: (i: SpeedItem) => void }
 
 function Name({ item, names, std }: { item: SpeedItem; names?: Map<string, string>; std?: boolean }) {
-  const n = nameOf(item.key), [head, tail] = splitPath(n.path), note = [n.tag, names?.get(systemId(item.projectId, item.site)), std && `标准 ${fmtMs(item.std)}`].filter(Boolean).join(' · ');
-  return <span className="sp-name"><code title={n.path}><span>{head}</span><b>{tail}</b></code>{item.pending ? <small className="sp-wait"><Pips seen={item.pending.seen} />{names ? `${names.get(systemId(item.projectId, item.site))} · ` : ''}新版本已上线，等访问</small> : note && <small>{note}</small>}</span>;
+  const n = nameOf(item.key), [head, tail] = splitPath(n.path);
+  const kindName = speedKindName(item.kind);
+  const metaParts = [
+    n.tag && (!std || n.tag !== kindName) ? n.tag : '',
+    names?.get(systemId(item.projectId, item.site)),
+    std && `${kindName} · 标准 ${fmtMs(item.std)}`,
+    item.visits30d ? `近 30 天 ${fmtVisitsCount(item.visits30d)}` : '',
+  ].filter(Boolean).join(' · ');
+  return <span className="sp-name">
+    <span className="sp-name-top">
+      <code title={n.path}><span>{head}</span><b>{tail}</b></code>
+      {item.causeTag && <span className="sp-cause-tag" data-warn={item.causeTag === '伴随报错' || item.causeTag === '近期变慢' || undefined} data-wait={item.causeTag === '新版本待验证' || undefined}>{item.causeTag}</span>}
+    </span>
+    {item.pending ? <small className="sp-wait"><Pips seen={item.pending.seen} />{names ? `${names.get(systemId(item.projectId, item.site))} · ` : ''}{item.pending.branch} 新版本已上线，还差 {Math.max(1, MIN_SAMPLES - item.pending.seen)} 次访问出结果</small> : metaParts && <small>{metaParts}</small>}
+  </span>;
 }
 const says = (i: SpeedItem) => { const n = nameOf(i.key); return `${n.tag} ${n.path}，现在 ${fmtMs(i.now.p75)}，标准 ${fmtMs(i.std)}`; };
 
@@ -21,6 +35,35 @@ export function SlowRows({ items, names, onOpen }: RowsProps) {
       <span className="sp-time"><b>{fmtMs(i.now.p75)}</b><small>{overText(i.now.p75 / i.std)}</small></span>
     </button></li>)}
   </ol></div>;
+}
+
+/** 刚部署的新版本：清晰追踪 5 次验证访问的倒计时进度。 */
+export function PendingVerifyStrip({ items, names, onOpen }: RowsProps) {
+  if (!items.length) return null;
+  return <section className="sp-plate sp-pending-strip" aria-label={`等待验证 ${items.length} 个`}>
+    <div className="sp-pending-head">
+      <span className="sp-pending-title"><Clock3 aria-hidden /><b>新版本已部署，正在等待真实访问验证</b><span className="cds-bl-pill">{items.length} 个</span></span>
+      <small>每个接口在新版本上满 {MIN_SAMPLES} 次访问后，约 1 分钟自动刷新耗时并回写曲线</small>
+    </div>
+    <ul className="sp-pending-list">
+      {items.slice(0, 6).map(i => {
+        const n = nameOf(i.key), p = i.pending!;
+        const sys = names?.get(systemId(i.projectId, i.site));
+        return <li key={i.projectId + i.key}>
+          <button type="button" onClick={() => onOpen(i)}>
+            <span className="sp-pending-path">
+              <code title={n.path}>{n.path}</code>
+              <small>{[sys, `${p.branch} · ${clock(p.at)} 上线`].filter(Boolean).join(' · ')}</small>
+            </span>
+            <span className="sp-pending-progress">
+              <Pips seen={p.seen} />
+              <b>{p.seen} / {MIN_SAMPLES} 次</b>
+            </span>
+          </button>
+        </li>;
+      })}
+    </ul>
+  </section>;
 }
 
 /** 改好的：灰的是原来，绿的是现在，竖线是标准。 */
@@ -48,4 +91,18 @@ export function OkRows({ items, names, onOpen }: RowsProps) {
     <span className="sp-used"><i style={{ width: `${Math.min(100, Math.max(2, i.now.p75 / i.std * 100))}%` }} /></span>
     <b>{fmtMs(i.now.p75)}</b>
   </button></li>)}</ul>;
+}
+
+/** 已自动采集但近 7 天未满 5 次的接口，帮助开发者确认新接口已纳入监控。 */
+export function PendingSamplesList({ samples, names }: { samples: readonly PendingSample[]; names?: Map<string, string> }) {
+  if (!samples.length) return <p className="sp-empty-inline">当前没有待积累样本的接口</p>;
+  return <ul className="sp-samples">{samples.map(s => {
+    const n = nameOf(s.key), [head, tail] = splitPath(n.path);
+    const kindName = speedKindName(s.kind);
+    const meta = [n.tag !== kindName ? n.tag : '', kindName, `标准 ${fmtMs(s.std)}`, names?.get(systemId(s.projectId, s.site))].filter(Boolean).join(' · ');
+    return <li key={s.projectId + s.key}>
+      <span className="sp-name"><code title={n.path}><span>{head}</span><b>{tail}</b></code><small>{meta}</small></span>
+      <span className="sp-sample-cnt"><Pips seen={s.n} /><b>{s.n} / {MIN_SAMPLES} 次</b></span>
+    </li>;
+  })}</ul>;
 }

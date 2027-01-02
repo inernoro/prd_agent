@@ -1,9 +1,9 @@
 /** 持续优化 · 汇总。把直方图变成「哪些慢、哪些改好了、整体有没有变好」。 */
 import {
-  CARRY_DAYS, CURVE_DAYS, MIN_SAMPLES, STANDARD_MAX_MS, STANDARD_MIN_MS, addStat, agentBrief, curve, dayName, dayStart, defaultStandards, diagnose, emptyStat,
-  isSpeedKind, judge, reading, recentReading, speedKinds, splitKey, systemId,
-  type BranchReading, type DayReading, type Pending, type Sample, type SpeedCase, type SpeedDetail, type SpeedItem, type SpeedKind, type SpeedOverview, type SpeedProject,
-  type SpeedStandards, type SpeedStat, type SpeedSystem,
+  CARRY_DAYS, CURVE_DAYS, HEALTH_GOAL, MIN_SAMPLES, SPEED_CYCLE, STANDARD_MAX_MS, STANDARD_MIN_MS, addStat, agentBrief, causeTagOf, curve, dayName, dayStart, defaultStandards, diagnose, emptyStat,
+  impactScore, isSpeedKind, judge, okPercent, reading, recentReading, speedKindName, speedKinds, splitKey, systemId,
+  type BranchReading, type DayReading, type Pending, type PendingSample, type Sample, type SpeedCase, type SpeedDetail, type SpeedDetailMetrics, type SpeedItem, type SpeedKind, type SpeedOverview, type SpeedProject,
+  type SpeedReportData, type SpeedStandards, type SpeedStat, type SpeedSystem,
 } from '../shared/speed.js';
 import { type BranchInfo, type SpeedReadDoc, type SpeedStore } from './speed-store.js';
 
@@ -45,7 +45,10 @@ export class SpeedService {
       addStat(s, d);
       if (d.kind) s.kind = d.kind;
     }
-    return new Map([...sums].map(([id, s]) => { const r = reading(s); return [id, { n: r.n, p50: r.p50, p75: r.p75, ...(s.kind ? { kind: s.kind } : {}) }]; }));
+    return new Map([...sums].map(([id, s]) => {
+      const r = reading(s);
+      return [id, { n: r.n, p50: r.p50, p75: r.p75, ...(s.err ? { err: s.err } : {}), ...(s.kind ? { kind: s.kind } : {}) }];
+    }));
   }
 
   /** 最近几次访问的耗时，按分支只看当前部署的版本。 */
@@ -127,14 +130,22 @@ export class SpeedService {
       const verdict = judge(now, days, snap.names, std);
       if (!verdict) continue;
       const site = splitKey(key)?.site, pending = verdict.state === 'slow' ? snap.pending.get(id) : undefined;
-      out.push({ item: { projectId, ...(site ? { site } : {}), key, kind, std, ...verdict, ...(pending ? { pending } : {}) }, autoKind, days });
+      const visits30d = days.reduce((sum, d) => sum + (d?.n ?? 0), 0);
+      const errors30d = days.reduce((sum, d) => sum + (d?.err ?? 0), 0);
+      const item: SpeedItem = {
+        projectId, ...(site ? { site } : {}), key, kind, std, ...verdict, ...(pending ? { pending } : {}),
+        ...(visits30d ? { visits30d } : {}), ...(errors30d ? { errors30d } : {}),
+      };
+      const causeTag = causeTagOf(item);
+      if (causeTag) item.causeTag = causeTag;
+      out.push({ item, autoKind, days });
     }
     const rank = { slow: 0, fixed: 1, ok: 2, few: 3 } as const;
     return out.sort((a, b) => rank[a.item.state] - rank[b.item.state] || b.item.now.p75 / b.item.std - a.item.now.p75 / a.item.std || a.item.key.localeCompare(b.item.key));
   }
 
   async overview(projects: readonly SpeedProject[], canEditStandards: boolean): Promise<SpeedOverview> {
-    if (!this.store.ready()) return { recording: false, projects: [...projects], standards: defaultStandards(), canEditStandards: false, items: [], few: 0, visits: 0, curve: [], systems: [], kinds: [] };
+    if (!this.store.ready()) return { recording: false, projects: [...projects], standards: defaultStandards(), canEditStandards: false, items: [], few: 0, pendingSamples: [], visits: 0, curve: [], systems: [], kinds: [], cycle: SPEED_CYCLE };
     const [snap, standards] = await Promise.all([this.snapshot(), this.standards()]);
     const rows = await this.rows(projects, snap, standards);
     const line = (list: readonly Row[]) => {
@@ -149,6 +160,11 @@ export class SpeedService {
     };
     const visits = (list: readonly Row[]) => list.reduce((n, r) => n + r.days.reduce((m, d) => m + (d?.n ?? 0), 0), 0);
     const few = (list: readonly Row[]) => list.filter(r => r.item.state === 'few').length;
+    const pendingSamples: PendingSample[] = rows
+      .filter(r => r.item.state === 'few')
+      .sort((a, b) => b.item.now.n - a.item.now.n || a.item.key.localeCompare(b.item.key))
+      .slice(0, 30)
+      .map(r => ({ projectId: r.item.projectId, ...(r.item.site ? { site: r.item.site } : {}), key: r.item.key, kind: r.item.kind, n: r.item.now.n, std: r.item.std }));
     const mine = split(r => systemId(r.item.projectId, r.item.site));
     const systems = projects.flatMap(p => {
       // 声明过的网站都列出来；以前声明、现在删掉的，还有数据就继续列。
@@ -161,8 +177,8 @@ export class SpeedService {
     });
     const points = line(rows);
     return { recording: true, ...(points.length ? { from: points[0].day } : {}), projects: [...projects], standards, canEditStandards,
-      items: rows.filter(r => r.item.state !== 'few').map(r => r.item), few: few(rows), visits: visits(rows), curve: points, systems,
-      kinds: [...split(r => r.item.kind)].map(([kind, list]) => ({ kind, curve: line(list) })).filter(k => k.curve.length) };
+      items: rows.filter(r => r.item.state !== 'few').map(r => r.item), few: few(rows), pendingSamples, visits: visits(rows), curve: points, systems,
+      kinds: [...split(r => r.item.kind)].map(([kind, list]) => ({ kind, curve: line(list) })).filter(k => k.curve.length), cycle: SPEED_CYCLE };
   }
 
   /** 一个接口的证据：分支对比、变慢前的耗时、当天的提交。 */
@@ -206,16 +222,80 @@ export class SpeedService {
     // 今天的最后一点用「现在」的数，图和上面的大字一致。
     const last = snap.recent.get(project.id + SEP + key);
     const today = row.days.length - 1;
-    if (last && dayName(last.at) === snap.names[today]) row.days[today] = { n: Math.max(last.n, row.days[today]?.n ?? 0), p50: last.p50, p75: last.p75 };
-    return { item: row.item, autoKind: row.autoKind, canEdit, days: snap.names.map((day, i) => ({ day, r: row.days[i] && { n: row.days[i]!.n, p50: row.days[i]!.p50, p75: row.days[i]!.p75 } })),
-      branches: c.branches, findings: diagnose(c), brief: agentBrief(project, [c], host) };
+    if (last && dayName(last.at) === snap.names[today]) row.days[today] = { n: Math.max(last.n, row.days[today]?.n ?? 0), p50: last.p50, p75: last.p75, ...(row.days[today]?.err ? { err: row.days[today]!.err } : {}) };
+    const visits30d = row.item.visits30d ?? c.stat.n;
+    const errors30d = row.item.errors30d ?? c.stat.err;
+    const total = visits30d + errors30d;
+    const metrics: SpeedDetailMetrics = {
+      visits30d,
+      errors30d,
+      errorRate: total > 0 ? Math.round((errors30d / total) * 1000) / 10 : 0,
+      ...(row.item.kind === 'page' && c.stat.n > 0
+        ? { page: { avgTtfb: Math.round(c.stat.ttfb / c.stat.n), avgKb: Math.round(c.stat.kb / c.stat.n), avgReqs: Math.round(c.stat.reqs / c.stat.n) } }
+        : c.stat.n > 0 && c.stat.bytes > 0 ? { avgBytes: Math.round(c.stat.bytes / c.stat.n) } : {}),
+      ...(c.commit ? { commit: c.commit } : {}),
+      ...(c.before !== undefined ? { before: c.before } : {}),
+    };
+    return { item: row.item, autoKind: row.autoKind, canEdit, days: snap.names.map((day, i) => ({ day, r: row.days[i] && { n: row.days[i]!.n, p50: row.days[i]!.p50, p75: row.days[i]!.p75, ...(row.days[i]!.err ? { err: row.days[i]!.err } : {}) } })),
+      branches: c.branches, findings: diagnose(c), brief: agentBrief(project, [c], host), metrics, cycle: SPEED_CYCLE };
+  }
+
+  /** 给智能体与报告面板的结构化分析报告：按综合影响排序，最多 20 个。 */
+  async reportData(project: SpeedProject, host: string, filter?: { site?: string; kind?: SpeedKind }): Promise<SpeedReportData> {
+    const [snap, standards] = await Promise.all([this.snapshot(), this.standards()]);
+    let all = await this.rows([project], snap, standards);
+    if (filter?.site !== undefined) all = all.filter(r => (r.item.site ?? '-') === filter.site);
+    if (filter?.kind) all = all.filter(r => r.item.kind === filter.kind);
+    const active = all.filter(r => r.item.state !== 'few');
+    const slowRows = active.filter(r => r.item.state === 'slow')
+      .sort((a, b) => impactScore(b.item) - impactScore(a.item) || b.item.now.p75 / b.item.std - a.item.now.p75 / a.item.std);
+    const picked = slowRows.slice(0, 20);
+    const cases = await this.cases(project, picked, snap);
+    const fixed = active.filter(r => r.item.state === 'fixed').length;
+    const ok = active.filter(r => r.item.state === 'ok').length;
+    const percent = okPercent({ ok: ok + fixed, slow: slowRows.length });
+    return {
+      project,
+      generatedAt: new Date(this.now()).toISOString(),
+      cycle: SPEED_CYCLE,
+      summary: {
+        total: active.length,
+        slow: slowRows.length,
+        fixed,
+        ok,
+        few: all.length - active.length,
+        percent,
+        goal: HEALTH_GOAL,
+        gap: percent === null ? 0 : Math.max(0, HEALTH_GOAL - percent),
+        visits30d: all.reduce((n, r) => n + (r.item.visits30d ?? 0), 0),
+      },
+      cases: cases.map(c => ({
+        key: c.item.key,
+        ...(c.item.site ? { site: c.item.site } : {}),
+        kind: c.item.kind,
+        kindName: speedKindName(c.item.kind),
+        std: c.item.std,
+        p50: c.item.now.p50,
+        p75: c.item.now.p75,
+        p95: c.item.now.p95,
+        ratio: Math.round((c.item.now.p75 / Math.max(1, c.item.std)) * 100) / 100,
+        visits30d: c.item.visits30d ?? c.item.now.n,
+        errors30d: c.item.errors30d ?? 0,
+        ...(c.item.since ? { since: c.item.since } : {}),
+        ...(c.before !== undefined ? { before: c.before } : {}),
+        ...(c.commit ? { commit: c.commit } : {}),
+        ...(c.item.pending ? { pending: c.item.pending } : {}),
+        impactScore: impactScore(c.item),
+        findings: diagnose(c),
+        branches: c.branches,
+      })),
+      brief: agentBrief(project, cases, host),
+    };
   }
 
   /** 给智能体的报告：这个项目现在慢的接口，最多 20 个。 */
-  async report(project: SpeedProject, host: string): Promise<string> {
-    const [snap, standards] = await Promise.all([this.snapshot(), this.standards()]);
-    const slow = (await this.rows([project], snap, standards)).filter(r => r.item.state === 'slow').slice(0, 20);
-    return agentBrief(project, await this.cases(project, slow, snap), host);
+  async report(project: SpeedProject, host: string, filter?: { site?: string; kind?: SpeedKind }): Promise<string> {
+    return (await this.reportData(project, host, filter)).brief;
   }
 
   async setStandards(raw: unknown): Promise<SpeedStandards> {

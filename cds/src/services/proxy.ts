@@ -866,6 +866,12 @@ export class ProxyService {
     if (this.scheduler && !isProbeRequest) {
       try { this.scheduler.touch(branch.id); } catch { /* ignore */ }
     }
+    if (!site && profileId) {
+      const profiles = this.stateService.getEffectiveProfilesForBranch?.(branch) ?? [];
+      if (profiles.length >= 2) {
+        site = separateSites(profiles.map((p) => resolveEffectiveProfile(p, branch))).get(profileId)?.id;
+      }
+    }
     const branchCtx = { projectId: branch.projectId, branchId: branch.id, host: req.headers.host,
       upstreamPort: Number(/^http:\/\/127\.0\.0\.1:(\d+)$/.exec(upstream)?.[1]) || undefined,
       branchName: branchRef, trackAccess: !isProbeRequest, profileId, site };

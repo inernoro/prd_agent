@@ -122,4 +122,18 @@ describe('列表画法', () => {
       }
     }
   });
+
+  it('趋势变化、多维排序、三层影响与项目总览权限接线完整', async () => {
+    const view = await import('../../web/src/pages/perf/speed-view');
+    expect(view.trendDelta([{ day: '2026-12-20', ok: 8, slow: 2 }, { day: '2026-12-27', ok: 9, slow: 1 }])).toMatchObject({ delta: 10, tone: 'up' });
+    expect(view.trendDelta([{ day: '2026-12-20', ok: 9, slow: 1 }, { day: '2026-12-27', ok: 8, slow: 2 }])).toMatchObject({ delta: -10, tone: 'down' });
+    expect(view.fmtVisits(12_500)).toBe('1.3 万');
+    const highFreq = { projectId: 'p', key: 'GET /hot', kind: 'read', state: 'slow', std: 500, visits30d: 20_000, now: { n: 20, p50: 1200, p75: 1500, p95: 2000 } } as SpeedItem;
+    const lowFreq = { projectId: 'p', key: 'GET /rare', kind: 'read', state: 'slow', std: 500, visits30d: 6, now: { n: 6, p50: 1400, p75: 1800, p95: 1900 } } as SpeedItem;
+    expect(view.sortSlowItems([lowFreq, highFreq], 'impact').map(i => i.key)).toEqual(['GET /hot', 'GET /rare']);
+    expect(view.sortSlowItems([lowFreq, highFreq], 'ratio').map(i => i.key)).toEqual(['GET /rare', 'GET /hot']);
+    const server = read('src/server.ts');
+    expect(server).toContain('读取项目性能总览');
+    expect(server).toContain('/^\\/speed\\/(?:overview|endpoint|report)$/');
+  });
 });

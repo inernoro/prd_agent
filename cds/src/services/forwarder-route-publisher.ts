@@ -388,6 +388,7 @@ export class ForwarderRoutePublisher {
           }
         };
 
+        const sites = separateSites([...profileById.values()]);
         const emitHostRouteSet = (
           host: string,
           override?: { profileId: string; hostPort: number; replicaGroup?: string; replicaMemberId?: string },
@@ -414,6 +415,7 @@ export class ForwarderRoutePublisher {
                 branchName: branch.branch,
                 weight: 100,
                 healthState: svc.status === 'running' ? 'running' : 'unknown',
+                ...(sites.has(svc.profileId) ? { site: sites.get(svc.profileId)!.id } : {}),
                 // 注意:不写 updatedAt(每次 buildRoutes 都生成新时间戳会让 dedup 永远失效,
                 // 每 2s 重写盘 + 触发 forwarder fs.watch 风暴。Cursor Bugbot 抓到。
                 // mongo change-stream 触发依据是 design 文档预留字段,JSON file 模式不用)。
@@ -520,7 +522,6 @@ export class ForwarderRoutePublisher {
         // 按 profileId 排序后再去重,保证「保留首个」在 branch.services 对象键序变化时仍确定性命中
         // 同一容器(否则两次发布可能因键序不同把同名 subdomain 指向不同端口)。
         const subdomainCandidates = [...routableServices].sort((a, b) => a.profileId.localeCompare(b.profileId));
-        const sites = separateSites([...profileById.values()]);
         const writtenSubdomains = new Set<string>();
         const claims: Array<{ svc: typeof subdomainCandidates[number]; sub: string }> = [];
         for (const svc of subdomainCandidates) {
