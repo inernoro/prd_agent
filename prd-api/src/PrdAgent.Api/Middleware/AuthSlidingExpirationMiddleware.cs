@@ -20,7 +20,7 @@ public class AuthSlidingExpirationMiddleware
     public async Task Invoke(HttpContext context, IAuthSessionService authSessionService, ICacheManager cache)
     {
         // 仅对已认证用户 touch；不影响未登录/预检
-        if (context.User?.Identity?.IsAuthenticated == true)
+        if (context.User?.Identity?.IsAuthenticated == true && !context.User.HasClaim("authType", "lab-view"))
         {
             var userId = context.User.FindFirst(JwtRegisteredClaimNames.Sub)?.Value;
             var clientType = context.User.FindFirst("clientType")?.Value;

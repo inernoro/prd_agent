@@ -22,6 +22,10 @@ public static class AdminPermissionCatalog
     public const string McpSpeechManage = "mcp-speech.manage";
 
     public const string UsersRead = "users.read";
+    public const string AccountAuditRead = "users.audit.read";
+    public const string AccountRemove = "users.remove";
+    public const string AccountRestore = "users.restore";
+    public const string AccountSwitch = "users.switch";
     public const string UsersWrite = "users.write";
 
     public const string GroupsRead = "groups.read";
@@ -411,6 +415,10 @@ public static class AdminPermissionCatalog
         new(DataMigrationAgentWrite, "数据迁移智能体-写", "删除集合、删除文档、修复数据"),
 
         new(UsersRead, "用户管理-读", "查看用户列表/详情"),
+        new(AccountAuditRead, "账号操作审计", "查看账号操作回执、发起人和委托链"),
+        new(AccountRemove, "移除账号", "保留身份和业务关联，阻止账号登录"),
+        new(AccountRestore, "恢复账号", "按原身份和权限恢复已移除账号"),
+        new(AccountSwitch, "切换查看身份", "以另一账号限时查看，禁止写入"),
         new(UsersWrite, "用户管理-写", "创建/编辑/禁用/重置密码等"),
 
         new(GroupsRead, "群组管理-读", "查看群组与成员"),

@@ -1,6 +1,6 @@
+import { AccountSafetyDialog, type SafetyMode } from './AccountSafetyDialog';
 import { LoginPageEditor } from './LoginPageEditor';
 import type { LoginPageUpdate, MiduoSsoConfig } from '@/services/contracts/adminUsers';
-import { useShallow } from 'zustand/react/shallow';
 import { MapSectionLoader } from '@/components/ui/VideoLoader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/design/Button';
@@ -10,7 +10,7 @@ import './users-mobile.css';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { MobileBottomSheet } from '@/components/mobile/MobileBottomSheet';
 import { Dialog } from '@/components/ui/Dialog';
-import { getUsers, createUser, updateUserPassword, updateUserRole, updateUserStatus, unlockUser, unlockEmergencyPassword, forceExpireUser, forceExpireAll, updateUserDisplayName, adminImpersonate, getSystemRoles, getUserAuthz, updateUserAuthz, getAdminPermissionCatalog, getUserRateLimit, updateUserRateLimit, bulkDeleteUsers, getMiduoSsoConfig, updateLoginPage, importMiduoSsoBindings, updateMiduoSsoConfig } from '@/services';
+import { getUsers, createUser, updateUserPassword, updateUserRole, updateUserStatus, unlockUser, unlockEmergencyPassword, forceExpireUser, forceExpireAll, updateUserDisplayName, getSystemRoles, getUserAuthz, updateUserAuthz, getAdminPermissionCatalog, getUserRateLimit, updateUserRateLimit, getMiduoSsoConfig, updateLoginPage, importMiduoSsoBindings, updateMiduoSsoConfig } from '@/services';
 import { SlidersHorizontal, MoreVertical, Pencil, Search, UserCog, Gauge, Trash2, FolderOpen, Image, Bug, Zap, Link2, RefreshCw } from 'lucide-react';
 import { getRoleMeta, ALL_ROLES } from '@/lib/roleConfig';
 import { AvatarEditDialog } from '@/components/ui/AvatarEditDialog';
@@ -23,9 +23,7 @@ import { systemDialog } from '@/lib/systemDialog';
 import { toast } from '@/lib/toast';
 import { hasEffectivePermission } from '@/lib/permissionAccess';
 import { useAuthStore } from '@/stores/authStore';
-import { useThemeStore } from '@/stores/themeStore';
 import { glassPanel } from '@/lib/glassStyles';
-import { useNavOrderStore } from '@/stores/navOrderStore';
 
 type UserRow = {
   userId: string;
@@ -167,10 +165,12 @@ export default function UsersPage() {
   const [nameSubmitting, setNameSubmitting] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
 
-  const [switchingUserId, setSwitchingUserId] = useState<string | null>(null);
-  const { login: authLogin, logout, setPermissionsLoaded, setMenuCatalogLoaded } = useAuthStore(useShallow((s) => ({ login: s.login, logout: s.logout, setPermissionsLoaded: s.setPermissionsLoaded, setMenuCatalogLoaded: s.setMenuCatalogLoaded })));
-  const loadThemeFromServer = useThemeStore((s) => s.loadFromServer);
-  const loadNavOrderFromServer = useNavOrderStore((s) => s.loadFromServer);
+  const [safety, setSafety] = useState<SafetyMode | null>(null);
+  const logout = useAuthStore(s => s.logout);
+  const canAudit = useAuthStore(s => hasEffectivePermission(s.permissions, 'users.audit.read', s.isRoot));
+  const canRestore = useAuthStore(s => ['users.write', 'users.restore'].every(p => hasEffectivePermission(s.permissions, p, s.isRoot)));
+  const canRemove = useAuthStore(s => hasEffectivePermission(s.permissions, 'users.remove', s.isRoot));
+  const canSwitch = useAuthStore(s => ['users.switch', 'lab.write', 'users.write'].every(p => hasEffectivePermission(s.permissions, p, s.isRoot)));
   const canManagePassword = useAuthStore((s) => hasEffectivePermission(s.permissions ?? [], 'users.write', s.user?.userId === 'root'));
   const canAuthzManage = useAuthStore((s) => Array.isArray(s.permissions) && s.permissions.includes('authz.manage'));
 
@@ -200,7 +200,6 @@ export default function UsersPage() {
   // 批量操作
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [selectedUserIds, setSelectedUserIds] = useState<Set<string>>(new Set());
-  const [bulkDeleting, setBulkDeleting] = useState(false);
   const currentUserId = useAuthStore((s) => s.user?.userId);
 
   const createUsernameOk = useMemo(() => {
@@ -556,60 +555,6 @@ export default function UsersPage() {
     return u.isLocked === true;
   };
 
-  const onSwitchToUser = async (u: UserRow) => {
-    if (!u?.userId) return;
-
-    const confirmed = await systemDialog.confirm({
-      title: '切换用户登录',
-      message: `确定要切换到用户 "${u.displayName}" (${u.username}) 登录吗？\n\n切换后将以该用户身份进行操作，当前管理员会话将被替换。`,
-      tone: 'neutral',
-      confirmText: '确认切换',
-      cancelText: '取消',
-    });
-
-    if (!confirmed) return;
-
-    setSwitchingUserId(u.userId);
-    try {
-      const res = await adminImpersonate(u.userId, 3600); // 1小时有效期
-      if (!res.success) {
-        toast.error(res.error?.message || '切换用户失败');
-        return;
-      }
-
-      // 更新认证状态（补充 avatar 信息，API 未返回但 UserRow 中有）
-      authLogin(
-        {
-          userId: res.data.user.userId,
-          username: res.data.user.username,
-          displayName: res.data.user.displayName,
-          role: res.data.user.role,
-          avatarFileName: u.avatarFileName ?? null,
-          avatarUrl: u.avatarUrl ?? null,
-          userType: u.userType,
-          botKind: u.botKind,
-        },
-        res.data.accessToken
-      );
-
-      // 重置权限和菜单，触发 App.tsx 中的 useEffect 重新加载新用户的权限
-      setPermissionsLoaded(false);
-      setMenuCatalogLoaded(false);
-
-      // 重新加载新用户的主题配置和导航顺序
-      void loadThemeFromServer();
-      void loadNavOrderFromServer();
-
-      // 提示并跳转到首页
-      toast.info(`已切换到用户 "${res.data.user.displayName}" (${res.data.user.username})`, `会话有效期约 ${Math.floor(res.data.expiresIn / 60)} 分钟`);
-      navigate('/');
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '切换用户时发生错误');
-    } finally {
-      setSwitchingUserId(null);
-    }
-  };
-
   const openUserAuthz = async (u: UserRow) => {
     if (!canAuthzManage) {
       toast.warning('无权限：需要 authz.manage');
@@ -919,56 +864,16 @@ export default function UsersPage() {
     });
   };
 
+  const selectable = (u: UserRow) => canManagePassword && canRemove && u.userId !== currentUserId &&
+    u.role !== 'ADMIN' && u.systemRoleKey !== 'admin' && isHumanUser(u);
+
   const toggleSelectAll = () => {
     setSelectedUserIds((prev) => {
-      const selectableIds = items.filter((u) => u.userId !== currentUserId).map((u) => u.userId);
+      const selectableIds = items.filter(selectable).map((u) => u.userId);
       const allSelected = selectableIds.length > 0 && selectableIds.every((id) => prev.has(id));
       if (allSelected) return new Set();
       return new Set(selectableIds);
     });
-  };
-
-  const handleBulkDelete = async () => {
-    if (selectedUserIds.size === 0) return;
-
-    const usernames = items
-      .filter((u) => selectedUserIds.has(u.userId))
-      .map((u) => u.username)
-      .join(', ');
-
-    const ok1 = await systemDialog.confirm({
-      title: '批量删除用户',
-      message: `确定要删除以下 ${selectedUserIds.size} 个用户吗？\n\n${usernames}\n\n此操作不可撤销！`,
-      tone: 'danger',
-      confirmText: '继续',
-      cancelText: '取消',
-    });
-    if (!ok1) return;
-
-    const ok2 = await systemDialog.confirm({
-      title: '再次确认',
-      message: `即将永久删除 ${selectedUserIds.size} 个用户，确认执行？`,
-      tone: 'danger',
-      confirmText: '确认删除',
-      cancelText: '取消',
-    });
-    if (!ok2) return;
-
-    setBulkDeleting(true);
-    try {
-      const res = await bulkDeleteUsers(Array.from(selectedUserIds));
-      if (!res.success) {
-        toast.error('批量删除失败', res.error?.message || '未知错误');
-        return;
-      }
-      toast.success('批量删除成功', `已删除 ${res.data.deletedCount} 个用户`);
-      setSelectedUserIds(new Set());
-      await load();
-    } catch (error) {
-      toast.error('批量删除失败', error instanceof Error ? error.message : '未知错误');
-    } finally {
-      setBulkDeleting(false);
-    }
   };
 
   // Clear selection when page/filter changes
@@ -1014,6 +919,12 @@ export default function UsersPage() {
   );
   const management = (
     <>
+      {canAudit && <Button variant="secondary" size={isMobile ? 'sm' : 'xs'} onClick={() => {
+        setToolsOpen(false); setSafety({ action: 'audit' });
+      }}>操作审计</Button>}
+      {canRestore && !canAudit && <Button variant="secondary" size={isMobile ? 'sm' : 'xs'} onClick={() => {
+        setToolsOpen(false); setSafety({ action: 'account.restore', ids: [] });
+      }}>按 ID 恢复</Button>}
       <Button variant="secondary" size={isMobile ? 'sm' : 'xs'} disabled={loading} onClick={() => { setToolsOpen(false); void load(); }}>
         <RefreshCw size={12} className="mr-1" />
         {loading ? '读取中...' : '刷新状态'}
@@ -1032,6 +943,8 @@ export default function UsersPage() {
     <div className="h-full min-h-0 flex flex-col gap-5 overflow-x-hidden">
       {/* 原先顶上单独一条带框的栏只写着「用户管理」，下面才是搜索和动作。标题留给读屏，工具行就是页头。 */}
       <h1 className="sr-only">用户管理</h1>
+      {safety && <AccountSafetyDialog mode={safety} onClose={() => setSafety(null)}
+        onChanged={() => { setSelectedUserIds(new Set()); void load(); }} />}
       <div className="flex min-h-0 flex-1 flex-col">
         <div className={`flex ${isMobile ? 'items-center gap-2' : 'flex-wrap items-center gap-2.5'}`}>
           <div className={`flex items-center gap-2.5 ${isMobile ? 'flex-1 min-w-0' : 'min-w-0'}`}>
@@ -1084,7 +997,7 @@ export default function UsersPage() {
         )}
 
         {/* Bulk action bar */}
-        {selectedUserIds.size > 0 && (
+        {canRemove && canManagePassword && selectedUserIds.size > 0 && (
           <div
             className="mt-3 flex flex-wrap items-center gap-3 rounded-lg px-4 py-2.5"
             style={{
@@ -1095,7 +1008,7 @@ export default function UsersPage() {
             <label className="flex items-center gap-2 cursor-pointer shrink-0">
               <input
                 type="checkbox"
-                checked={items.filter((u) => u.userId !== currentUserId).length > 0 && items.filter((u) => u.userId !== currentUserId).every((u) => selectedUserIds.has(u.userId))}
+                checked={items.filter(selectable).length > 0 && items.filter(selectable).every((u) => selectedUserIds.has(u.userId))}
                 onChange={toggleSelectAll}
                 className="accent-[var(--accent-gold)]"
               />
@@ -1117,11 +1030,11 @@ export default function UsersPage() {
               <Button
                 variant="danger"
                 size="xs"
-                disabled={bulkDeleting}
-                onClick={handleBulkDelete}
+                disabled={loading || loadError}
+                onClick={() => setSafety({ action: 'account.remove', ids: [...selectedUserIds] })}
               >
                 <Trash2 size={12} className="mr-1" />
-                {bulkDeleting ? '删除中...' : `批量删除 (${selectedUserIds.size})`}
+                核对并移除 ({selectedUserIds.size})
               </Button>
             </div>
           </div>
@@ -1145,8 +1058,9 @@ export default function UsersPage() {
                       <label className="contents max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center">
                         <input
                           type="checkbox"
-                          aria-label="选择本页全部用户"
-                          checked={items.filter((u) => u.userId !== currentUserId).length > 0 && items.filter((u) => u.userId !== currentUserId).every((u) => selectedUserIds.has(u.userId))}
+                          aria-label="选择本页可移除的账号"
+                          checked={items.some(selectable) && items.filter(selectable).every((u) => selectedUserIds.has(u.userId))}
+                          disabled={!items.some(selectable)}
                           onChange={toggleSelectAll}
                           className="accent-[var(--accent-gold)]"
                         />
@@ -1190,7 +1104,7 @@ export default function UsersPage() {
                       >
                         {/* 选择框 */}
                         <td data-field="选择" className="py-2 px-2">
-                          {u.userId !== currentUserId ? (
+                          {selectable(u) ? (
                             <label className="contents max-md:inline-flex max-md:size-11 max-md:items-center max-md:justify-center">
                               <input
                                 type="checkbox"
@@ -1496,13 +1410,16 @@ export default function UsersPage() {
 
                                 <DropdownMenu.Separator className="h-px my-1" style={{ background: 'var(--nested-block-border)' }} />
 
-                                <DropdownMenu.Item
-                                  className="flex items-center gap-2 rounded px-2.5 py-1.5 text-[12px] outline-none cursor-pointer hover-bg-soft text-token-primary"
-                                  disabled={switchingUserId === u.userId}
-                                  onSelect={(e) => { e.preventDefault(); onSwitchToUser(u); }}
+                                {canAudit && <DropdownMenu.Item
+                                  className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[12px] hover-bg-soft text-token-primary"
+                                  onSelect={() => setSafety({ action: 'audit', target: u.userId })}
+                                >操作审计</DropdownMenu.Item>}
+                                {canSwitch && u.userId !== currentUserId && u.status === 'Active' && u.role !== 'ADMIN' && isHumanUser(u) && <DropdownMenu.Item
+                                  className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[12px] hover-bg-soft text-token-primary"
+                                  onSelect={() => setSafety({ action: 'account.switch', ids: [u.userId] })}
                                 >
-                                  <UserCog size={12} /> {switchingUserId === u.userId ? '切换中...' : '切换登录'}
-                                </DropdownMenu.Item>
+                                  <UserCog size={12} /> 切换查看
+                                </DropdownMenu.Item>}
 
                                 <DropdownMenu.Separator className="h-px my-1" style={{ background: 'var(--nested-block-border)' }} />
 

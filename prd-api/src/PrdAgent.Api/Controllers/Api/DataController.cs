@@ -635,128 +635,14 @@ public class DataController : ControllerBase
     }
 
     /// <summary>
-    /// 预览：清理用户数据（默认仅清理非 ADMIN 用户；不包含密码哈希）
+    /// 兼容旧客户端，禁止绕开逐项确认移除所有用户及群组关系。
     /// </summary>
     [HttpGet("users/preview")]
-    public async Task<IActionResult> PreviewUsersPurge([FromQuery] int? limit)
-    {
-        var take = limit ?? 20;
-        if (take <= 0) take = 20;
-        if (take > 100) take = 100;
+    public IActionResult PreviewUsersPurge() => PurgeUsers();
 
-        var total = await _db.Users.CountDocumentsAsync(_ => true);
-        var adminCount = await _db.Users.CountDocumentsAsync(x => x.Role == UserRole.ADMIN);
-        var willDeleteCount = await _db.Users.CountDocumentsAsync(x => x.Role != UserRole.ADMIN);
-
-        var sampleWillDelete = await _db.Users
-            .Find(x => x.Role != UserRole.ADMIN)
-            .SortByDescending(x => x.CreatedAt)
-            .Limit(take)
-            .Project(x => new AdminUserPreviewItem
-            {
-                UserId = x.UserId,
-                Username = x.Username,
-                DisplayName = x.DisplayName,
-                Role = x.Role,
-                UserType = x.UserType,
-                Status = x.Status,
-                CreatedAt = x.CreatedAt,
-                LastLoginAt = x.LastLoginAt
-            })
-            .ToListAsync();
-
-        var sampleAdmins = await _db.Users
-            .Find(x => x.Role == UserRole.ADMIN)
-            .SortByDescending(x => x.CreatedAt)
-            .Limit(10)
-            .Project(x => new AdminUserPreviewItem
-            {
-                UserId = x.UserId,
-                Username = x.Username,
-                DisplayName = x.DisplayName,
-                Role = x.Role,
-                UserType = x.UserType,
-                Status = x.Status,
-                CreatedAt = x.CreatedAt,
-                LastLoginAt = x.LastLoginAt
-            })
-            .ToListAsync();
-
-        var payload = new AdminUsersPurgePreviewResponse
-        {
-            TotalUsers = total,
-            AdminUsers = adminCount,
-            WillDeleteUsers = willDeleteCount,
-            WillKeepUsers = total - willDeleteCount,
-            SampleWillDeleteUsers = sampleWillDelete,
-            SampleWillKeepAdmins = sampleAdmins,
-            Notes = new List<string>
-            {
-                "仅删除 Role != ADMIN 的用户账号；管理员账号会保留。",
-                "预览不包含密码哈希等敏感字段。",
-                "删除用户不会自动级联删除群组/消息等业务数据（如需要彻底清库，请使用“开发期：一键删除（保留核心）”）。"
-            }
-        };
-
-        return Ok(ApiResponse<AdminUsersPurgePreviewResponse>.Ok(payload));
-    }
-
-    /// <summary>
-    /// 清理：删除非 ADMIN 用户（支持 Idempotency-Key；需 confirmed=true）
-    /// </summary>
     [HttpPost("users/purge")]
-    public async Task<IActionResult> PurgeUsers([FromBody] AdminUsersPurgeRequest request)
-    {
-        if (request == null || !request.Confirmed)
-            return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "confirmed 必须为 true"));
-
-        var adminId = GetAdminId();
-        var idemKey = (Request.Headers["Idempotency-Key"].ToString() ?? string.Empty).Trim();
-        if (!string.IsNullOrWhiteSpace(idemKey))
-        {
-            var cacheKey = $"admin:data:purge-users:{adminId}:{idemKey}";
-            var cached = await _cache.GetAsync<AdminUsersPurgeResponse>(cacheKey);
-            if (cached != null)
-            {
-                return Ok(ApiResponse<AdminUsersPurgeResponse>.Ok(cached));
-            }
-        }
-
-        // 仅删除非 ADMIN 用户
-        var toDeleteUserIds = await _db.Users
-            .Find(x => x.Role != UserRole.ADMIN)
-            .Project(x => x.UserId)
-            .ToListAsync();
-
-        var usersDeleted = 0L;
-        var groupMembersDeleted = 0L;
-
-        if (toDeleteUserIds.Count > 0)
-        {
-            usersDeleted = (await _db.Users.DeleteManyAsync(x => x.Role != UserRole.ADMIN)).DeletedCount;
-            groupMembersDeleted = (await _db.GroupMembers.DeleteManyAsync(x => toDeleteUserIds.Contains(x.UserId))).DeletedCount;
-
-            // 尽量清掉用户相关缓存（避免 UI 看到“幽灵数据”）
-            await _cache.RemoveByPatternAsync($"{CacheKeys.UserSession}*");
-        }
-
-        var payload = new AdminUsersPurgeResponse
-        {
-            UsersDeleted = usersDeleted,
-            GroupMembersDeleted = groupMembersDeleted,
-        };
-
-        if (!string.IsNullOrWhiteSpace(idemKey))
-        {
-            var cacheKey = $"admin:data:purge-users:{adminId}:{idemKey}";
-            await _cache.SetAsync(cacheKey, payload, PurgeIdempotencyExpiry);
-        }
-
-        _logger.LogWarning("Admin purge users executed. usersDeleted={UsersDeleted}, groupMembersDeleted={GroupMembersDeleted}",
-            payload.UsersDeleted, payload.GroupMembersDeleted);
-
-        return Ok(ApiResponse<AdminUsersPurgeResponse>.Ok(payload));
-    }
+    public IActionResult PurgeUsers() => StatusCode(410, ApiResponse<object>.Fail(
+        "PURGE_DISABLED", "批量清库已停用，请在用户管理中选中账号并核对移除名单。"));
 
     /// <summary>
     /// 一键清理指定领域的数据（支持 Idempotency-Key）
@@ -851,9 +737,10 @@ public class DataController : ControllerBase
             var delDisabledModels = await _db.LLMModels.DeleteManyAsync(x => !x.Enabled);
             payload.DisabledModelsDeleted = delDisabledModels.DeletedCount;
 
-            // 2) 动态获取所有集合并清理（排除保留的3个集合）
+            // 不得清除在用的授权、登录绑定、登录策略及其待送回执。
             var keepCollections = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
             {
+                "deployment_login_policies", "map_login_bindings", "system_roles",
                 "users",           // 保留用户
                 "llmplatforms",    // 保留平台
                 "llmmodels"        // 保留模型（已删除未启用的）

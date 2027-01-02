@@ -112,12 +112,15 @@ export type UserProfileResponse = {
 
 export type GetUserProfileContract = (userId: string) => Promise<ApiResponse<UserProfileResponse>>;
 
+export type AccountConfirmation = { operationId: string; confirmation: string };
 export type BulkDeleteUsersResponse = {
+  operationId: string;
+  items: { userId: string; result: string }[];
   requestedCount: number;
   deletedCount: number;
 };
 
-export type BulkDeleteUsersContract = (userIds: string[]) => Promise<ApiResponse<BulkDeleteUsersResponse>>;
+export type BulkDeleteUsersContract = (userIds: string[], review: AccountConfirmation) => Promise<ApiResponse<BulkDeleteUsersResponse>>;
 
 export type LoginPageUpdate = { page: LoginPageSettings; passwordLoginDisabled: boolean };
 export type UpdateLoginPageContract = (input: LoginPageUpdate) => Promise<ApiResponse<LoginPageUpdate>>;

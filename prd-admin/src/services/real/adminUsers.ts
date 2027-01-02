@@ -203,10 +203,11 @@ export const forceExpireAllReal: ForceExpireAllContract = async (): Promise<ApiR
   return res;
 };
 
-export const bulkDeleteUsersReal: BulkDeleteUsersContract = async (userIds: string[]): Promise<ApiResponse<BulkDeleteUsersResponse>> => {
+export const bulkDeleteUsersReal: BulkDeleteUsersContract = async (userIds, review): Promise<ApiResponse<BulkDeleteUsersResponse>> => {
   const res = await apiRequest<BulkDeleteUsersResponse>(api.users.bulkDelete(), {
     method: 'POST',
-    body: { userIds },
+    headers: { 'X-Account-Operation': review.operationId },
+    body: { userIds, confirmation: review.confirmation },
   });
   return res;
 };

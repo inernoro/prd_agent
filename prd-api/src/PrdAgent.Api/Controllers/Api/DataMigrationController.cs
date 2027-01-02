@@ -22,6 +22,11 @@ namespace PrdAgent.Api.Controllers.Api;
 [AdminController("data-migration", AdminPermissionCatalog.DataMigrationAgentUse, WritePermission = AdminPermissionCatalog.DataMigrationAgentWrite)]
 public class DataMigrationController : ControllerBase
 {
+    private static readonly HashSet<string> ProtectedCollections = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "users", "llmplatforms", "llmmodels", "system_roles", "deployment_login_policies", "map_login_bindings"
+    };
+
     private const string AppKey = "data-migration-agent";
 
     private readonly MongoDbContext _db;
@@ -324,13 +329,7 @@ public class DataMigrationController : ControllerBase
         if (!confirmed)
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.INVALID_FORMAT, "需要确认删除操作（confirmed=true）"));
 
-        // 保护核心集合
-        var protectedCollections = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "users", "llmplatforms", "llmmodels", "system_roles"
-        };
-
-        if (protectedCollections.Contains(collectionName))
+        if (ProtectedCollections.Contains(collectionName))
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.UNAUTHORIZED, $"集合 {collectionName} 为系统核心集合，不允许删除"));
 
         try
@@ -367,6 +366,8 @@ public class DataMigrationController : ControllerBase
         string documentId,
         [FromQuery] bool confirmed = false)
     {
+        if (ProtectedCollections.Contains(collectionName))
+            return StatusCode(403, ApiResponse<object>.Fail("PROTECTED", "不能在数据管理中删除核心记录。请使用对应的管理页面。"));
         if (string.IsNullOrWhiteSpace(collectionName) || string.IsNullOrWhiteSpace(documentId))
             return BadRequest(ApiResponse<object>.Fail(ErrorCodes.CONTENT_EMPTY, "集合名称和文档ID不能为空"));
 
@@ -452,6 +453,7 @@ public class DataMigrationController : ControllerBase
                     continue;
                 }
 
+                if (ProtectedCollections.Contains(reg.CollectionName)) continue;
                 // 独享集合，可以删除
                 try
                 {

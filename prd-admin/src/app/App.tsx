@@ -3,6 +3,7 @@ import { MobileSafeBoundary } from '@/components/MobileSafeBoundary';
 import { lazy, Suspense, useCallback, useEffect, useRef } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { useAuthStore } from '@/stores/authStore';
+import { ViewingNotice } from './ViewingNotice';
 import { useEntrySkinStore } from '@/stores/entrySkinStore';
 import { useBreakpoint } from '@/hooks/useBreakpoint';
 import { initializeTheme, useThemeStore } from '@/stores/themeStore';
@@ -152,7 +153,8 @@ export default function App() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const isLoginRoute = location.pathname.replace(/\/$/, '') === '/login';
   // During the authorization callback, the login page exchanges the new session itself.
-  const hasWorkspaceSession = isAuthenticated && !isLoginRoute;
+  const viewOperation = useAuthStore((s) => s.user?.viewing?.operationId);
+  const hasWorkspaceSession = isAuthenticated && !isLoginRoute && !viewOperation;
   const setPermissions = useAuthStore((s) => s.setPermissions);
   const permissionsLoaded = useAuthStore((s) => s.permissionsLoaded);
   const setPermissionsLoaded = useAuthStore((s) => s.setPermissionsLoaded);
@@ -249,6 +251,10 @@ export default function App() {
       }
     })();
   }, [hasWorkspaceSession, menuCatalogLoaded, setMenuCatalog]);
+
+  // A delegated view must not start the normal workspace's writes, subscriptions,
+  // navigation or background retries. Authorize reads again for this grant.
+  if (viewOperation) return <><ToastContainer /><ViewingNotice key={viewOperation} /></>;
 
   return (
     <AgentSwitcherProvider enabled={!isLoginRoute}>

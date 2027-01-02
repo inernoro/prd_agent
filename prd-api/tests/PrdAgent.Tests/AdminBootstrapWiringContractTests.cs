@@ -5,7 +5,7 @@ namespace PrdAgent.Tests;
 public sealed class AdminBootstrapWiringContractTests
 {
     [Fact]
-    public void FirstRunAndManualReset_ShouldUseTheSameFailClosedCredentialResolver()
+    public void FirstRunRequiresCredentialsAndManualResetCannotEraseAccounts()
     {
         var initializer = ReadRepoFile(
             "prd-api/src/PrdAgent.Infrastructure/Database/DatabaseInitializer.cs");
@@ -13,16 +13,13 @@ public sealed class AdminBootstrapWiringContractTests
             "prd-api/src/PrdAgent.Api/Controllers/Api/UsersController.cs");
 
         Assert.Contains("InitialAdminCredentials.Resolve(_configuration)", initializer);
-        Assert.Contains("InitialAdminCredentials.Resolve(_cfg)", controller);
         Assert.DoesNotContain("HashPassword(\"admin\")", initializer);
         Assert.DoesNotContain("HashPassword(\"admin\")", controller);
-        Assert.Contains("MAP_ALLOW_USER_REINITIALIZATION", controller);
-        Assert.True(
-            controller.IndexOf("MAP_ALLOW_USER_REINITIALIZATION", StringComparison.Ordinal)
-            < controller.IndexOf("DeleteManyAsync", StringComparison.Ordinal));
-        Assert.True(
-            controller.IndexOf("InitialAdminCredentials.Resolve(_cfg)", StringComparison.Ordinal)
-            < controller.IndexOf("DeleteManyAsync", StringComparison.Ordinal));
+        Assert.DoesNotContain("MAP_ALLOW_USER_REINITIALIZATION", controller);
+        Assert.Contains("PURGE_DISABLED", controller);
+        var data = ReadRepoFile("prd-api/src/PrdAgent.Api/Controllers/Api/DataController.cs");
+        Assert.Contains("PURGE_DISABLED", data);
+        Assert.DoesNotContain("Users.Delete", controller + data);
     }
 
     [Fact]

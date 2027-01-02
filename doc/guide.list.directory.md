@@ -383,6 +383,7 @@
 - [OpenDesign 六步实施计划](./plan.platform.open-design.md) `plan.platform.open-design`
 - [OpenDesign 内核与能力边界](./design.platform.open-design.kernel.md) `design.platform.open-design.kernel`
 - [MAP 核心业务稳定基线落地 · 计划](./plan.platform.core-business-stability.md) `plan.platform.core-business-stability`
+- [MAP 账号审计与恢复 · 计划](./plan.platform.account-audit.md) `plan.platform.account-audit`
 - [关键业务监控 · 计划](./plan.platform.business-monitoring.md) `plan.platform.business-monitoring`
 - [感知系统首版交付与验收 · 计划](./plan.platform.perception.md) `plan.platform.perception`
 - [LLM Gateway 模型网关权威教程 · 计划](./plan.platform.llm-gateway.authoritative-tutorial.md) `plan.platform.llm-gateway.authoritative-tutorial`

@@ -72,7 +72,9 @@ public sealed class UserAuthzController : ControllerBase
             .Set(x => x.PermAllow, allow)
             .Set(x => x.PermDeny, deny);
 
-        await _db.Users.UpdateOneAsync(x => x.UserId == uid, update, cancellationToken: ct);
+        var result = await _db.Users.UpdateOneAsync(x => x.UserId == uid && x.Removal == null, update, cancellationToken: ct);
+        if (result.MatchedCount == 0)
+            return Conflict(ApiResponse<object>.Fail("ACCOUNT_CHANGED", "账号已移除或不存在，请刷新后重试。"));
 
         var snap = await _permissionService.GetUserAuthzSnapshotAsync(uid, ct);
         return Ok(ApiResponse<AdminUserAuthzSnapshot>.Ok(snap!));

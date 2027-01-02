@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.IdentityModel.Tokens;
 using PrdAgent.Api.Services;
+using PrdAgent.Api.Services.AccountAudit;
 using PrdAgent.Api.Services.ModelLeaderboard;
 using PrdAgent.Api.Json;
 using PrdAgent.Api.Middleware;
@@ -554,6 +555,13 @@ builder.Services.AddSingleton<ModelLeaderboardMonitor>();
 builder.Services.AddHostedService<PrdAgent.Api.Services.ModelLeaderboard.ModelLeaderboardSyncWorker>();
 
 // 知识库 Agent 后台执行器（字幕生成 + 文档再加工，ASR/vision 统一走 ILlmGateway）
+builder.Services.AddHttpClient(nameof(AccountLedger), client => client.Timeout = TimeSpan.FromSeconds(8))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+builder.Services.AddSingleton<IAccountLedger, AccountLedger>();
+builder.Services.AddScoped<AuditSessions>();
+builder.Services.AddScoped<AccountChanges>();
+builder.Services.AddScoped<LoginPolicyChanges>();
+builder.Services.AddHostedService<AccountAuditDelivery>();
 builder.Services.AddHttpClient("DocStoreAgent");
 // MCP 连接器网关：回环转发当前 sk-ak Bearer 到自身真实接口（McpGatewayController）。
 // 该 client 只用于回环调用自身，故放行证书校验，兼容仅配置 https 监听时对 127.0.0.1 的 TLS 主机名不匹配。
@@ -1027,6 +1035,14 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                     }
 
                     var sessionKey = principal?.FindFirst("sessionKey")?.Value;
+                    if (!await context.HttpContext.RequestServices.GetRequiredService<AuditSessions>()
+                            .VerifyAsync(context.HttpContext, principal!, sub, sessionKey))
+                    {
+                        PrdAgent.Api.Authentication.AuthorizationFailureContract.Set(context.HttpContext,
+                            PrdAgent.Api.Authentication.AuthorizationFailureContract.SessionRevoked);
+                        context.Fail("Account or delegated session is no longer active");
+                        return;
+                    }
                     if (!CdsSsoSessions.IsDelegated(sessionKey)) return;
 
                     var services = context.HttpContext.RequestServices;
@@ -1758,7 +1774,9 @@ app.UseRateLimiting();
 app.UseMiddleware<AuthSlidingExpirationMiddleware>();
 // 统一记录"最后操作时间"（仅写请求 + 成功响应）
 app.UseMiddleware<PrdAgent.Api.Middleware.UserLastActiveMiddleware>();
+app.UseMiddleware<AccountPolicyDenialMiddleware>();
 app.UseAuthorization();
+app.UseMiddleware<AccountAuditMiddleware>();
 // 管理后台权限（菜单/页面/接口统一绑定 permission key）
 app.UseMiddleware<PrdAgent.Api.Middleware.AdminPermissionMiddleware>();
 // 权限指纹：每个响应注入 X-Perm-Fingerprint，前端据此判断是否需要刷新权限缓存
