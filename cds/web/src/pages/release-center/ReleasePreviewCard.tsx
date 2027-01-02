@@ -67,11 +67,11 @@ export function ReleasePreviewCard({ targetId, targetName, onlineCommit, commit 
   return (
     <section aria-label="这次会上线什么" data-release-preview={data ? 'ready' : error ? 'error' : 'loading'}
       data-preview-to={(data?.toCommit || commit).slice(0, 7) || undefined}
-      className="cds-surface-raised cds-hairline flex min-h-0 flex-col overflow-hidden rounded-[0.875rem] border">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[hsl(var(--hairline)/0.6)] px-3.5 py-2.5">
+      className="flex min-h-0 flex-col overflow-hidden rounded-xl bg-[hsl(var(--surface-sunken)/0.6)]">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="text-sm font-semibold">这次会上线什么</span>
-          <span className="truncate cds-ident text-[0.6875rem] text-muted-foreground">
+          <span className="truncate cds-ident text-xs text-muted-foreground">
             {targetName}：{(data?.fromCommit || onlineCommit || '').slice(0, 7) || '未发布过'} → {(data?.toCommit || commit).slice(0, 7)}
           </span>
         </span>
@@ -84,12 +84,12 @@ export function ReleasePreviewCard({ targetId, targetName, onlineCommit, commit 
         ) : null}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3.5 py-3">
-        {error ? <p role="alert" className="flex flex-wrap items-center gap-2 text-xs text-warn">暂时算不出这次的变化：{error}。仍可以做发布前检查和发布，它们不依赖这一块。<button type="button" data-action="retry-preview" onClick={() => setAttempt((n) => n + 1)} className="min-h-7 rounded-md border border-[hsl(var(--hairline))] px-2.5 text-foreground hover:bg-[hsl(var(--surface-sunken))]">重试</button></p>
+        {error ? <p role="alert" className="flex flex-wrap items-center gap-2 text-xs text-warn">暂时算不出这次的变化：{error}。仍可以做发布前检查和发布，它们不依赖这一块。<button type="button" data-action="retry-preview" onClick={() => setAttempt((n) => n + 1)} className="min-h-7 rounded-md cds-bl-fill px-2.5 text-foreground hover:bg-[hsl(var(--surface-sunken))]">重试</button></p>
           : !data ? <p className="text-xs text-muted-foreground">正在比较线上版本和所选版本…</p>
           : data.same ? <p className="text-xs text-ok">所选版本就是线上那一版，发布不会带来代码变化。</p>
           : (<>
-            {data.backwards ? <p className="mb-3 rounded-md border border-warn/30 bg-warn-soft px-3 py-2 text-xs text-warn">所选版本比线上旧，这是回到旧版：下面这些提交会从这个环境撤下。</p> : null}
-            {data.diverged ? <p className="mb-3 rounded-md border border-warn/30 bg-warn-soft px-3 py-2 text-xs text-warn">线上那一版和所选版本不在一条线上：线上有的提交，所选版本里不一定有。</p> : null}
+            {data.backwards ? <p className="mb-3 rounded-md bg-warn-soft px-3 py-2 text-xs text-warn">所选版本比线上旧，这是回到旧版：下面这些提交会从这个环境撤下。</p> : null}
+            {data.diverged ? <p className="mb-3 rounded-md bg-warn-soft px-3 py-2 text-xs text-warn">线上那一版和所选版本不在一条线上：线上有的提交，所选版本里不一定有。</p> : null}
             <div className="grid gap-x-6 gap-y-4 lg:grid-cols-2">
               <Group icon={<GitCommit className="h-3.5 w-3.5 text-muted-foreground" />} title="提交" count={data.commits.length} empty="没有新提交">
                 <ol className="flex flex-col gap-1">
@@ -105,10 +105,10 @@ export function ReleasePreviewCard({ targetId, targetName, onlineCommit, commit 
                 <div className="flex flex-col gap-1.5">
                   {[...byArea].map(([area, files]) => (
                     <div key={area} className="min-w-0">
-                      <p className="text-[0.6875rem] text-muted-foreground">{area} · {files.length}</p>
+                      <p className="text-xs text-muted-foreground">{area} · {files.length}</p>
                       <ul className="flex flex-col">
                         {files.map((f) => (
-                          <li key={f.path} className="flex min-w-0 gap-2 cds-ident text-[0.6875rem]">
+                          <li key={f.path} className="flex min-w-0 gap-2 cds-ident text-xs">
                             <span className={`shrink-0 ${f.kind === 'added' ? 'text-ok' : f.kind === 'deleted' ? 'text-bad' : 'text-warn'}`}>{KIND_LABEL[f.kind]}</span>
                             <span className="min-w-0 truncate" title={f.path}>{f.path}</span>
                           </li>
@@ -116,7 +116,7 @@ export function ReleasePreviewCard({ targetId, targetName, onlineCommit, commit 
                       </ul>
                     </div>
                   ))}
-                  {data.truncated ? <p className="text-[0.6875rem] text-muted-foreground">内容太多，这里只列出一部分。</p> : null}
+                  {data.truncated ? <p className="text-xs text-muted-foreground">内容太多，这里只列出一部分。</p> : null}
                 </div>
               </Group>
               <Group icon={<Database className="h-3.5 w-3.5 text-muted-foreground" />} title="数据库变更" count={data.migrations.length} empty="没有数据库脚本变化">

@@ -35,7 +35,7 @@ interface CreatedHostResponse {
   host: RemoteHostOption & { publicKey?: string; authMethod?: string };
 }
 
-const INPUT_CLASS = 'h-9 w-full rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-3 text-sm outline-none focus:border-primary/60';
+const INPUT_CLASS = 'h-9 w-full rounded-md cds-bl-fill px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary/50';
 
 export function InlineHostCreator({
   defaultOpen,
@@ -154,7 +154,7 @@ export function InlineHostCreator({
 
   if (created) {
     return (
-      <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 p-3">
+      <div className="rounded-xl bg-[hsl(var(--surface-sunken)/0.45)] p-3">
         <div className="flex items-center gap-2 text-sm font-medium text-primary">
           <Check className="h-4 w-4" />
           服务器已添加，已自动选中
@@ -168,21 +168,21 @@ export function InlineHostCreator({
               readOnly
               value={created.publicKey}
               rows={3}
-              className="w-full resize-none rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-2 font-mono text-xs outline-none"
+              className="w-full resize-none rounded-md bg-[hsl(var(--surface-sunken))] p-2 font-mono text-xs outline-none"
             />
             <div className="text-xs text-muted-foreground">
               在服务器上执行一次即可：
             </div>
-            <pre className="overflow-x-auto rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-2 font-mono text-xs">
+            <pre className="overflow-x-auto rounded-md bg-[hsl(var(--surface-sunken))] p-2 font-mono text-xs">
 {`mkdir -p ~/.ssh && chmod 700 ~/.ssh
 echo '${created.publicKey}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys`}
             </pre>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" size="sm" variant="outline" onClick={() => void copyPublicKey()}>
+              <Button type="button" size="sm" variant="soft" onClick={() => void copyPublicKey()}>
                 {copied ? <Check /> : <Copy />}
                 {copied ? '已复制' : '复制公钥'}
               </Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => void runTest()} disabled={testing}>
+              <Button type="button" size="sm" variant="soft" onClick={() => void runTest()} disabled={testing}>
                 {testing ? <Loader2 className="animate-spin" /> : <ServerCog />}
                 测试连接
               </Button>
@@ -190,7 +190,7 @@ echo '${created.publicKey}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/author
           </div>
         ) : (
           <div className="mt-3">
-            <Button type="button" size="sm" variant="outline" onClick={() => void runTest()} disabled={testing}>
+            <Button type="button" size="sm" variant="soft" onClick={() => void runTest()} disabled={testing}>
               {testing ? <Loader2 className="animate-spin" /> : <ServerCog />}
               测试连接
             </Button>
@@ -212,7 +212,7 @@ echo '${created.publicKey}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/author
 
   if (!open) {
     return (
-      <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
+      <Button type="button" variant="soft" size="sm" onClick={() => setOpen(true)}>
         <Plus />
         添加新服务器
       </Button>
@@ -220,11 +220,11 @@ echo '${created.publicKey}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/author
   }
 
   return (
-    <div className="space-y-3 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/45 p-3">
+    <div className="space-y-3 rounded-xl bg-[hsl(var(--surface-sunken)/0.45)] p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-medium">添加新服务器</span>
         {defaultOpen ? null : (
-          <button type="button" onClick={() => setOpen(false)} className="text-muted-foreground hover:text-foreground">
+          <button type="button" onClick={() => setOpen(false)} aria-label="收起" className="rh-link text-muted-foreground hover:text-foreground">
             <X className="h-4 w-4" />
           </button>
         )}
@@ -262,16 +262,16 @@ echo '${created.publicKey}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/author
 
       <div className="grid gap-2">
         <span className="text-sm text-muted-foreground">怎么登录</span>
-        <div className="grid gap-2 md:grid-cols-3">
+        <div className="grid gap-2 md:grid-cols-3" data-mobile-sheet-list>
           {AUTH_MODES.map((mode) => (
             <button
               key={mode.value}
               type="button"
               onClick={() => setAuthMode(mode.value)}
-              className={`rounded-md border p-2 text-left ${
+              className={`rounded-lg p-2 text-left ${
                 authMode === mode.value
-                  ? 'border-primary/45 bg-primary/10'
-                  : 'border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/60 hover:bg-[hsl(var(--surface-sunken))]'
+                  ? 'bg-primary/10'
+                  : 'bg-[hsl(var(--surface-sunken))]/60 hover:bg-[hsl(var(--surface-sunken))]'
               }`}
             >
               <span className="block text-sm font-medium">{mode.label}</span>
@@ -290,7 +290,7 @@ echo '${created.publicKey}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/author
               onChange={(event) => setPrivateKey(event.target.value)}
               rows={4}
               placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-              className="w-full resize-y rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] p-2 font-mono text-xs outline-none focus:border-primary/60"
+              className="w-full resize-y rounded-md cds-bl-fill p-2 font-mono text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
             />
           </label>
           <label className="grid gap-1 text-sm">
@@ -308,7 +308,7 @@ echo '${created.publicKey}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/author
       ) : null}
 
       {authMode === 'generate' ? (
-        <div className="rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))]/60 px-3 py-2 text-xs text-muted-foreground">
+        <div className="rounded-md bg-[hsl(var(--surface-sunken))]/60 px-3 py-2 text-xs text-muted-foreground">
           保存后 CDS 会生成一对密钥并给出公钥，你把公钥加到服务器的 authorized_keys 即可。私钥留在 CDS，一次都不经过浏览器。
         </div>
       ) : null}

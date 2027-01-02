@@ -59,6 +59,8 @@ export interface HubOrder {
 export interface HubAttention { id: string; tone: 'warn' | 'bad'; detail: string; action: { kind: 'approve' | 'diagnose' | 'env'; orderId?: string; envId: string; runId?: string } }
 export interface HubData {
   project: { id: string; name: string; repo: string; mainBranch: string }; me: string; now: string; etag: string;
+  /** 主干在 CDS 上跑着的那个环境：发布的来源。没部署过就没有 */
+  main?: { branchId: string; status: string; commit?: string; deployedAt?: string; previewUrl?: string };
   environments: HubEnvironment[]; versions: HubVersion[];
   /** 其他分支正在运行的最新一版 */
   branches: HubVersion[]; versionsNote?: string;
@@ -104,7 +106,7 @@ export function useReleaseHub(projectId: string): {
       setError('');
       if ('unchanged' in res) setData((had) => (had && had.now.slice(0, 16) !== res.now.slice(0, 16) ? { ...had, now: res.now } : had));
       else { last.current = res.etag; setData(res); }
-    } catch (err) { if (fresh()) { seq.current.seen = mine; setError(err instanceof Error ? err.message : String(err)); } }
+    } catch (err) { if (fresh()) { seq.current.seen = mine; setError(errorText(err)); } }
   }, [projectId]);
   useEffect(() => {
     last.current = '';
@@ -144,6 +146,36 @@ export function newerBy(data: HubData, a?: string, b?: string): number | undefin
 }
 /** 默认发哪一版：主干上最新的、现在就能发的那一版 */
 export function latestReleasable(data: HubData): HubVersion | undefined { return data.versions.find((v) => v.onMain && v.releasable); }
+/** 自己的正式环境。客户的不算，没接上就是 undefined（和服务端 ownProduction 一个口径） */
+export function productionEnv(data: HubData): HubEnvironment | undefined { return data.environments.find((e) => e.primary) ?? data.environments.find((e) => e.kind === 'production'); }
+
+/** 发 main 的哪一版：main 环境正跑着的那一版；它发不了就退到主干上最近能发的 */
+export function mainCandidate(data: HubData): HubVersion | undefined {
+  return (data.main?.status === 'running' ? data.versions.find((v) => v.sha === data.main?.commit && v.releasable) : undefined) ?? latestReleasable(data);
+}
+
+export type NextKind = 'connect' | 'deploy-main' | 'watch' | 'approve' | 'release' | 'retry' | 'none';
+/**
+ * 「main → 正式环境」现在该做什么：一句话加一个动作。电脑、手机、按钮文字都从这里来，不各写各的。
+ * 顺序有讲究：没接上 → 正在发 → 等批准 → main 发不了 → 已是最新 → 上次失败 → 该发。
+ */
+export function nextStep(data: HubData): { kind: NextKind; tone: Tone; text: string; button: string; commit?: string; ahead?: number } {
+  const branch = data.project.mainBranch; const prod = productionEnv(data);
+  if (!prod) return { kind: 'connect', tone: 'muted', text: '还没告诉 CDS 正式环境在哪。接一次就行，以后每次点一下就发。', button: '接上正式环境' };
+  const a = prod.activity;
+  if (a && a.state !== 'scheduled') {
+    const what = versionName(data, a.commit);
+    if (a.state === 'awaiting-approval') return { kind: 'approve', tone: 'warn', text: `${actorName(a.by)} 要把 ${what} 发到正式环境，在等另一位成员批准。`, button: '看这次发布', commit: a.commit };
+    return { kind: 'watch', tone: 'warn', text: `正在发 ${what}${a.progress ? `，第 ${Math.min(a.progress.done + 1, a.progress.total)}/${a.progress.total} 步${a.progress.label ? `：${a.progress.label}` : ''}` : ''}`, button: '看过程', commit: a.commit };
+  }
+  const pick = mainCandidate(data);
+  if (!pick) return { kind: 'deploy-main', tone: 'warn', text: `${branch} 还没在 CDS 上跑起来。先部署它，跑起来的那一版才能发。`, button: `去部署 ${branch}` };
+  if (prod.commit === pick.sha) return { kind: 'none', tone: 'ok', text: `正式环境和 ${branch} 现在是同一版，没有要发的。`, button: '', commit: pick.sha, ahead: 0 };
+  const ahead = newerBy(data, pick.sha, prod.commit);
+  if (failing(prod) && prod.lastFailure!.commit === pick.sha) return { kind: 'retry', tone: 'bad', text: `上次没发成：${prod.lastFailure!.reason}。${prod.commit ? '正式环境还是旧版。' : ''}`, button: '再发一次', commit: pick.sha, ahead };
+  const text = !prod.commit ? '已经接上，这是第一次发布。' : ahead === undefined ? '两边不是同一版，算不出差几个提交。' : ahead > 0 ? `有 ${ahead} 个提交还没到正式环境。` : `正式环境比 ${branch} 现在跑的还新，发过去会退回 ${-ahead} 个提交。`;
+  return { kind: 'release', tone: 'warn', text, button: '发布到正式环境', commit: pick.sha, ahead };
+}
 /** 发布单号：#12。列表里没有（太旧被清理、刚创建还没刷新）就不编 */
 export function orderNumber(data: HubData | null, id?: string): string { return data?.orders.find((o) => o.id === id)?.number ?? ''; }
 /** 上次发布失败、线上还不是那一版、也没人处理过 */
@@ -248,6 +280,15 @@ export function attentionTitle(data: HubData, a: HubAttention): string {
 }
 export function attentionDetail(a: HubAttention): string { return a.detail; }
 /** 待处理的去处：一个动词 */
+/** 接口报错只留服务端说的那句话：「POST /api/… 失败：」「(HTTP 409) · requestId=…」是给开发者看的，控制台里有 */
+export function errorText(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw.replace(/^(?:GET|POST|PUT|PATCH|DELETE) \S+ 失败：/, '').replace(/ \(HTTP \d+\)(?: · requestId=\S+)?$/, '') || raw;
+}
+
+/** 失败信息里拼着的整段脚本输出切掉，只留前面那句人话；原文在执行过程里 */
+export function briefError(text: string): string { const t = text.split(/\s*-{3}\s/)[0].trim(); return t.length > 160 ? `${t.slice(0, 160)}…` : t; }
+
 export function attentionAction(a: HubData['attention'][number]): string { return a.action.kind === 'approve' ? '去审批' : a.action.kind === 'diagnose' ? '看原因' : '查看'; }
 /** 先看失败的，再看要审批、变慢的 */
 export function attentionSorted(data: HubData): HubData['attention'] { return [...data.attention].sort((x, y) => (x.tone === 'bad' ? 0 : 1) - (y.tone === 'bad' ? 0 : 1)); }

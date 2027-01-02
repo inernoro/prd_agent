@@ -89,38 +89,38 @@ export function ReleaseHistorySheet({ projectId, targets, liveReleaseIds, commit
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent frame aria-describedby={undefined} onOpenAutoFocus={calmOpen} className={`${SHEET} cds-surface-raised cds-hairline outline-none max-w-5xl`} style={{ width: 'calc(100% - 1rem)', height: 'round(down, min(88dvh, 54rem), 1px)' }}>
-        <div className="flex shrink-0 flex-col gap-2.5 border-b border-[hsl(var(--hairline))] py-4 pl-5 pr-14" data-history-ready={data ? data.total : undefined}>
+      <DialogContent frame aria-describedby={undefined} onOpenAutoFocus={calmOpen} className={`${SHEET} cds-surface-raised outline-none max-w-5xl`} style={{ width: 'calc(100% - 1rem)', height: 'round(down, min(88dvh, 54rem), 1px)' }}>
+        <div className="flex shrink-0 flex-col gap-2.5 py-4 pl-5 pr-14" data-history-ready={data ? data.total : undefined}>
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
             <DialogTitle className="text-lg font-semibold leading-6">发布历史</DialogTitle>
             <span className="text-xs text-muted-foreground">{data ? `共 ${data.total} 次` : '读取中'}</span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <select aria-label="环境" value={target} onChange={(e) => setTarget(e.target.value)}
-              className="min-h-9 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2 max-sm:min-h-11">
+              className="rh-touch-select min-h-9 rounded-md bg-[hsl(var(--surface-sunken))] px-2">
               <option value="">全部环境</option>
               {targets.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
-            <div role="radiogroup" aria-label="结果" className="flex gap-0.5 rounded-md border border-[hsl(var(--hairline))] p-0.5">
+            <div role="radiogroup" aria-label="结果" className="flex gap-0.5 rounded-md bg-[hsl(var(--surface-sunken)/0.6)] p-0.5">
               {([['', '全部'], ['success', '成功'], ['failed', '失败']] as Array<[StatusFilter, string]>).map(([key, label]) => (
                 <button key={key || 'all'} type="button" role="radio" data-status={key || 'all'} aria-checked={status === key} onClick={() => setStatus(key)}
-                  className={`min-h-9 rounded-[0.3rem] px-3 outline-none max-sm:min-h-11 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 ${status === key ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground'}`}>{label}</button>
+                  className={`min-h-9 rh-tab rounded-md px-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 ${status === key ? 'bg-[hsl(var(--surface-raised))] text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>{label}</button>
               ))}
             </div>
-            <label className="flex min-h-9 min-w-0 flex-1 basis-48 max-sm:min-h-11 items-center gap-2 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2.5 focus-within:border-[hsl(var(--hairline-strong))]">
+            <label className="flex min-h-9 min-w-0 flex-1 basis-48 items-center gap-2 rounded-md bg-[hsl(var(--surface-sunken))] px-2.5">
               <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-              <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="提交号、版本号、发布单号或操作人" aria-label="搜索发布历史" className="min-w-0 flex-1 bg-transparent outline-none max-sm:text-[1.1765rem]" />
+              <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="提交号、版本号、发布单号或操作人" aria-label="搜索发布历史" className="min-w-0 flex-1 bg-transparent outline-none" />
             </label>
           </div>
         </div>
         <DialogBody className="p-0">
-          {error ? <div role="alert" className="m-4 rounded-md border border-bad/30 bg-bad-soft px-3 py-2 text-sm text-bad">读取历史失败：{error} <Button variant="outline" size="sm" onClick={() => void load()}>重试</Button></div> : null}
+          {error ? <div role="alert" className="m-4 rounded-md bg-bad-soft px-3 py-2 text-sm text-bad">读取历史失败：{error} <Button variant="soft" size="sm" onClick={() => void load()}>重试</Button></div> : null}
           {!error && data && runs.length === 0 ? <p className="p-6 text-sm text-muted-foreground">没有符合条件的发布。</p> : null}
           <div className="px-4 pb-4">
             {groups.map((group) => (
               <section key={group.day} aria-label={group.day}>
-                <h3 className="sticky top-0 z-[1] -mx-4 border-b border-[hsl(var(--hairline)/0.6)] bg-[hsl(var(--surface-raised))] px-4 py-1.5 text-[0.6875rem] font-medium text-muted-foreground">{group.day}</h3>
-                <ul className="divide-y divide-[hsl(var(--hairline)/0.6)]">
+                <h3 className="sticky top-0 z-[1] -mx-4 bg-[hsl(var(--surface-raised))] px-4 py-1.5 text-sm font-semibold">{group.day}</h3>
+                <ul className="flex flex-col gap-0.5" data-mobile-sheet-list>
                   {group.items.map((run) => {
                     const failed = isReleaseFailed(run.status);
                     const live = liveReleaseIds.has(run.releaseId);
@@ -128,19 +128,19 @@ export function ReleaseHistorySheet({ projectId, targets, liveReleaseIds, commit
                     return (
                       <li key={run.releaseId} data-release-id={run.releaseId}>
                         <button type="button" data-action="preview-run" onClick={() => onPreview(run)}
-                          className="grid w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-1 py-2.5 text-left hover:bg-[hsl(var(--surface-sunken))] sm:grid-cols-[3rem_auto_minmax(0,1fr)_auto_auto]">
-                          <span className="cds-ident text-[0.6875rem] text-muted-foreground max-sm:hidden">{clock(run.startedAt)}</span>
-                          <span className={`h-2 w-2 rounded-full ${failed ? 'bg-bad' : live ? 'bg-primary' : 'bg-ok'}`} aria-label={failed ? '失败' : live ? '线上' : '成功'} />
+                          className="grid min-h-[3.125rem] w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 rounded-[0.5625rem] px-2 py-1.5 text-left outline-none hover:bg-[hsl(var(--surface-sunken)/0.55)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 sm:grid-cols-[3rem_auto_minmax(0,1fr)_auto_auto]">
+                          <span className="cds-ident text-xs text-muted-foreground max-sm:hidden">{clock(run.startedAt)}</span>
+                          <span className={`h-2 w-2 rounded-full ${failed ? 'bg-bad' : live ? 'bg-ok' : 'bg-muted-foreground/40'}`} aria-label={failed ? '失败' : live ? '线上' : '成功'} />
                           <span className="min-w-0">
                             <span className="block truncate text-xs"><span className="cds-ident font-medium">{run.commitSha.slice(0, 7)}</span> {commitMeta[run.commitSha]?.subject || run.subject || ''}{failed && run.failureReason ? <span className="text-bad"> · {run.failureReason}</span> : null}</span>
-                            <span className="block truncate cds-ident text-[0.6875rem] text-muted-foreground">
+                            <span className="block truncate cds-ident text-xs text-muted-foreground">
                               {targets.find((t) => t.id === run.targetId)?.name || run.targetName || run.targetId} · {runActor(run)}{run.orderNumber ? ` · #${run.orderNumber}` : ''}{took(run) ? ` · ${took(run)}` : ''}
                               <span className="sm:hidden"> · {clock(run.startedAt)}</span>
                             </span>
                           </span>
-                          <span className={`shrink-0 text-[0.6875rem] ${failed ? 'text-bad' : live ? 'text-primary' : 'text-ok'}`}>{failed ? '失败' : live ? '线上' : '成功'}</span>
-                          <span className="shrink-0 text-[0.6875rem] text-muted-foreground max-sm:col-start-3 max-sm:row-start-2 max-sm:text-right" title={pruned ? '超过保留期：完整原文已清理，摘要和关键行保留' : '完整原文在归档里'}>
-                            {pruned ? '只剩摘要' : '可看原文'}
+                          <span className={`shrink-0 text-xs ${failed ? 'text-bad' : live ? 'text-ok' : 'text-muted-foreground'}`}>{failed ? '失败' : live ? '线上' : '成功'}</span>
+                          <span className="shrink-0 text-xs text-muted-foreground max-sm:hidden" title={pruned ? '超过保留期：完整原文已清理，摘要和关键行保留' : '完整原文在归档里'}>
+                            {/* 有原文是常态，不写；只剩摘要的才提一句 */}{pruned ? '只剩摘要' : ''}
                           </span>
                         </button>
                       </li>
@@ -151,15 +151,15 @@ export function ReleaseHistorySheet({ projectId, targets, liveReleaseIds, commit
             ))}
             {data?.nextCursor ? (
               <div className="flex justify-center py-3">
-                <Button variant="outline" size="sm" disabled={loading} onClick={() => void load(data.nextCursor ?? undefined)}>
+                <Button variant="soft" size="sm" disabled={loading} onClick={() => void load(data.nextCursor ?? undefined)}>
                   {loading ? '读取中' : `再看 20 条（还有 ${data.total - runs.length} 条）`}
                 </Button>
               </div>
-            ) : data && runs.length > 0 ? <p className="py-3 text-center text-[0.6875rem] text-muted-foreground">已经到最早一条</p> : null}
+            ) : data && runs.length > 0 ? <p className="py-3 text-center text-xs text-muted-foreground">已经到最早一条</p> : null}
           </div>
         </DialogBody>
         {retention ? (
-          <div className="shrink-0 border-t border-[hsl(var(--hairline))] px-4 py-2 text-[0.6875rem] text-muted-foreground">
+          <div className="shrink-0 px-4 py-2 text-xs text-muted-foreground">
             每个环境保留最近 {retention.keepPerTarget} 次、{retention.keepLogsDays} 天内的完整原文，更早的只留摘要。
           </div>
         ) : null}

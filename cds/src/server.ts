@@ -1233,6 +1233,7 @@ function buildApiLabelIndex() {
     'POST /releases/batches/:id/targets/:targetId/rollback': '恢复目标原版',
     'GET /releases/center': '查看发布中心',
     'GET /releases/hub': '查看发布总览',
+    'GET /releases/overview': '查看全部项目发布状态',
     'GET /releases/history': '查询发布历史',
     'GET /releases/runs/:id/logs': '查看完整发布输出',
     'GET /releases/targets/:id/preview': '对比上线差异',
