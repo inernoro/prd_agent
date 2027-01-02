@@ -458,8 +458,14 @@ export function resolveBoardComparePairs(frames: readonly DesignBoardFrame[]): D
     const a = stillLeft[i];
     const b = stillLeft[i + 1];
     if (usedIds.has(a.id) || usedIds.has(b.id)) continue;
-    const roleA = parseImplicitCompareCode(a.code)?.role ?? inferTitleCompareRole(a.title);
-    const roleB = parseImplicitCompareCode(b.code)?.role ?? inferTitleCompareRole(b.title);
+    const codeA = parseImplicitCompareCode(a.code);
+    const codeB = parseImplicitCompareCode(b.code);
+    // Never pair mismatched named baseKeys like "home-before" + "cards-after"
+    if (codeA?.baseKey || codeB?.baseKey) {
+      if (!codeA?.baseKey || !codeB?.baseKey || codeA.baseKey !== codeB.baseKey) continue;
+    }
+    const roleA = codeA?.role ?? inferTitleCompareRole(a.title);
+    const roleB = codeB?.role ?? inferTitleCompareRole(b.title);
     const sameRow = Math.abs(a.y - b.y) <= 140 && a.x < b.x;
     const sameDeviceClass = (a.width <= 480) === (b.width <= 480);
     if (roleA === 'before' && roleB === 'after' && sameRow && sameDeviceClass) {
@@ -495,16 +501,18 @@ export function pickBoardCoverTarget(
     !board.frames?.length && Array.isArray(board.sheets) && board.sheets.length > 0
       ? (board.sheets.find(s => s.id === board.activeSheetId) ?? board.sheets[0])
       : undefined;
-  let frames = activeSheet ? activeSheet.frames : (board.frames ?? []);
+  let frames = activeSheet ? (Array.isArray(activeSheet.frames) ? activeSheet.frames : []) : (board.frames ?? []);
   let winnerFrameId = activeSheet ? activeSheet.winnerFrameId : board.winnerFrameId;
   if (
     !frames.some(f => Boolean(f.html || f.template || f.htmlBytes)) &&
     Array.isArray(board.sheets) &&
     board.sheets.length > 0
   ) {
-    const nonEmpty = board.sheets.find(s => (s.frames ?? []).some(f => Boolean(f.html || f.template || f.htmlBytes)));
+    const nonEmpty = board.sheets.find(
+      s => Array.isArray(s.frames) && s.frames.some(f => Boolean(f.html || f.template || f.htmlBytes)),
+    );
     if (nonEmpty) {
-      frames = nonEmpty.frames;
+      frames = nonEmpty.frames ?? [];
       winnerFrameId = nonEmpty.winnerFrameId;
     }
   }
@@ -524,7 +532,10 @@ export function pickBoardCoverTarget(
   if (firstPair) {
     return { kind: 'pair', before: firstPair.before, after: firstPair.after, pairCount: pairs.length };
   }
-  return { kind: 'single', frame: renderable[0], pairCount: pairs.length };
+  const idxMap = new Map<string, number>();
+  renderable.forEach((f, i) => idxMap.set(f.id, i));
+  const orderedRenderable = [...renderable].sort((a, b) => compareReadingOrder(a, b, idxMap));
+  return { kind: 'single', frame: orderedRenderable[0]!, pairCount: pairs.length };
 }
 
 /**

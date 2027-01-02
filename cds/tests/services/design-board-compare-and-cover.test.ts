@@ -105,6 +105,13 @@ describe('新旧对比关系解析与真实封面目标选择', () => {
       makeFrame({ id: 'v3', code: '03-v3', title: '更新版卡片视图', x: 60, y: 1190 }),
     ];
     expect(resolveBoardComparePairs(versionNamedFrames)).toHaveLength(0);
+
+    // 防止不同前缀的孤立 *-before 与 *-after 被误配对
+    const mismatchedSuffixes = [
+      makeFrame({ id: 'm1', code: 'home-before', title: '首页现状', x: 60, y: 150 }),
+      makeFrame({ id: 'm2', code: 'cards-after', title: '卡片改版', x: 1610, y: 150 }),
+    ];
+    expect(resolveBoardComparePairs(mismatchedSuffixes)).toHaveLength(0);
   });
 
   it('便携 .dc.html 与标准 .zip 导出再导入完整保留显式 compareGroup/compareRole/compareLabel', async () => {

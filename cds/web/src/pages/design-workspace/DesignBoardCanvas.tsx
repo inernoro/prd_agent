@@ -1893,12 +1893,24 @@ export function DesignBoardCanvas({
       appliedInitialCurtainSeedRef.current = seedKey;
       setPresentViewMode('curtain');
       const matched = initialFrameCode
-        ? presentComparePairs.find(
-            item =>
-              item.pair.after.code.toLowerCase() === initialFrameCode.toLowerCase() ||
-              item.pair.before.code.toLowerCase() === initialFrameCode.toLowerCase(),
+        ? (
+            (displayedSheetId
+              ? presentComparePairs.find(
+                  item =>
+                    item.sheet.id === displayedSheetId &&
+                    (item.pair.after.code.toLowerCase() === initialFrameCode.toLowerCase() ||
+                      item.pair.before.code.toLowerCase() === initialFrameCode.toLowerCase()),
+                )
+              : undefined) ??
+            presentComparePairs.find(
+              item =>
+                item.pair.after.code.toLowerCase() === initialFrameCode.toLowerCase() ||
+                item.pair.before.code.toLowerCase() === initialFrameCode.toLowerCase(),
+            )
           )
-        : undefined;
+        : (displayedSheetId
+            ? presentComparePairs.find(item => item.sheet.id === displayedSheetId)
+            : undefined);
       setCurtainPairKey(prev =>
         matched?.key ??
         (prev && presentComparePairs.some(item => item.key === prev) ? prev : presentComparePairs[0]!.key),

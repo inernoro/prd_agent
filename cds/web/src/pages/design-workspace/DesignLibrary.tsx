@@ -1697,7 +1697,7 @@ function DesignBoardCard({
             >
               {comparePairCount > 0 ? '对照草稿' : '草稿'}
             </span>
-            {folderName && folderName !== '未分组' ? (
+            {folderName && folderName !== '未分组' && (
               onOpenFolder ? (
                 <button
                   type="button"
@@ -1715,7 +1715,8 @@ function DesignBoardCard({
                   <span>{folderName}</span>
                 </span>
               )
-            ) : board.promotedDesignKey ? (
+            )}
+            {board.promotedDesignKey ? (
               <span className="db-figma-meta-sub" title={boardChangeSummary.detail}>
                 已转需求
               </span>
