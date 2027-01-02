@@ -50,6 +50,17 @@ export function LibraryCoverImage({ src, folder, className, onLoad, onError }: {
   src: string; folder?: boolean; className?: string; onLoad?: () => void; onError?: () => void;
 }) {
   const [image, visible] = useArtwork<HTMLImageElement>(folder);
+  const onLoadRef = useRef(onLoad);
+  onLoadRef.current = onLoad;
+
+  useEffect(() => {
+    if (!visible) return;
+    const el = image.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      onLoadRef.current?.();
+    }
+  }, [image, visible, src]);
+
   return (
     <img
       ref={image}

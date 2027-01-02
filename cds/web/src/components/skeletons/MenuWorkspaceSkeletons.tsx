@@ -6,34 +6,62 @@ import { LoadingWaitHint } from './ContentLoading';
 
 function DesignCardPlaceholders({ list }: { list: boolean }): JSX.Element {
   return <div className={list ? 'dw-list' : 'dw-card-grid'}>
-    {[0, 1, 2, 3].map(index => <article className="dw-design-card" key={index}>
-      <div className="dw-thumb">
-        <div className="dw-skeleton-thumb cds-loading-skeleton-panel" />
-      </div>
-      <footer>
-        <div className="dw-skeleton-card-title"><span className="cds-loading-skeleton-line h-3.5 w-28 max-w-full" /></div>
-        <div className="dw-card-meta dw-skeleton-card-row">
-          <span className="cds-loading-skeleton-line h-3 w-10" />
-          <span className="cds-loading-skeleton-line h-3 w-8" />
+    {[0, 1, 2, 3, 4, 5].map(index => {
+      const isDeck = !list && index % 2 === 0;
+      return <article
+        className="dw-design-card"
+        data-kind={isDeck ? 'board' : 'design'}
+        key={index}
+      >
+        <div className="dw-thumb">
+          {isDeck ? (
+            <div className="dw-skeleton-deck">
+              <span className="dw-skeleton-deck-back2" aria-hidden="true" />
+              <span className="dw-skeleton-deck-back1" aria-hidden="true" />
+              <span
+                className="dw-skeleton-deck-front cds-loading-skeleton-panel"
+                style={{ animationDelay: `${index * 90}ms` }}
+              />
+            </div>
+          ) : (
+            <div
+              className="dw-skeleton-thumb cds-loading-skeleton-panel"
+              style={{ animationDelay: `${index * 90}ms` }}
+            />
+          )}
         </div>
-        <div className="dw-card-provenance dw-skeleton-card-row">
-          <span className="cds-loading-skeleton-line h-3 w-16 max-w-full" />
-        </div>
-      </footer>
-    </article>)}
+        <footer>
+          <div className="dw-card-heading dw-skeleton-card-title">
+            <span
+              className="cds-loading-skeleton-line h-3.5 max-w-full"
+              style={{ width: ['68%', '76%', '62%', '74%', '66%', '72%'][index], animationDelay: `${index * 70}ms` }}
+            />
+          </div>
+          <div className="dw-card-meta dw-skeleton-card-row">
+            <span className="cds-loading-skeleton-line h-3 w-16" style={{ animationDelay: `${index * 70 + 40}ms` }} />
+            <span className="cds-loading-skeleton-line ml-auto h-3 w-12" style={{ animationDelay: `${index * 70 + 80}ms` }} />
+          </div>
+          {list && <div className="dw-card-provenance dw-skeleton-card-row">
+            <span className="cds-loading-skeleton-line h-3 w-20 max-w-full" />
+          </div>}
+        </footer>
+      </article>;
+    })}
   </div>;
 }
 
 function DesignFolderPlaceholders(): JSX.Element {
   return <div className="dw-card-grid">
-    {[0, 1].map(index => <div className="dw-folder dw-surface" key={index}>
-      <div className="dw-folder-art"><span className="cds-loading-skeleton-panel" /></div>
+    {[0, 1, 2, 3].map(index => <div className="dw-folder dw-surface" key={index}>
+      <div className="dw-folder-art">
+        <span className="cds-loading-skeleton-panel" style={{ animationDelay: `${index * 110}ms` }} />
+      </div>
       <div className="dw-folder-title dw-skeleton-folder-title">
         <span className="cds-loading-skeleton-line h-3.5 w-24 max-w-full" />
         <span className="cds-loading-skeleton-line ml-auto h-3 w-7" />
       </div>
       <div className="dw-folder-meta dw-skeleton-card-row">
-        <span className="cds-loading-skeleton-line h-3 w-16" />
+        <span className="cds-loading-skeleton-line h-3 w-20" />
       </div>
     </div>)}
   </div>;
@@ -43,50 +71,101 @@ function DesignLibrarySkeleton({ search }: { search: URLSearchParams }): JSX.Ele
   const frameworks = search.get('view') === 'frameworks';
   const foldersWall = !frameworks && search.get('view') === 'folders';
   const list = !frameworks && search.get('mode') === 'list';
-  const status = search.get('status') || search.get('filter');
-  const scoped = Boolean(search.get('group') || search.get('module'));
-  const filtered = Boolean(search.get('q')?.trim() || search.get('tag') || search.get('frameworkFilter')
-    || (status && status !== 'all') || scoped);
+  const showRail = !frameworks;
   return <div className="dw-library-skeleton" aria-hidden="true">
     <div className="dw-library-bar dw-row">
       <div className="dw-library-scope dw-row">
-        {scoped ? <span className="cds-loading-skeleton-line h-5 w-20" /> : <h1>{frameworks ? '框架' : '设计'}</h1>}
+        {frameworks ? (
+          <h1>框架</h1>
+        ) : (
+          <div className="dw-skeleton-kind-seg">
+            <span className="dw-skeleton-pill cds-loading-skeleton-panel w-14" />
+            <span className="dw-skeleton-pill cds-loading-skeleton-panel w-14" />
+            <span className="dw-skeleton-pill cds-loading-skeleton-panel w-16" />
+          </div>
+        )}
       </div>
       {!frameworks && <div className="dw-tools dw-right">
         <span className="dw-search dw-skeleton-search cds-loading-skeleton-panel" />
-        <span className="dw-skeleton-control cds-loading-skeleton-panel w-[7.25rem]" />
         <span className="dw-skeleton-control cds-loading-skeleton-panel w-[6.5rem]" />
-        <span className="dw-segments dw-skeleton-control cds-loading-skeleton-panel w-[4.75rem]" />
-        <span className="dw-skeleton-control cds-loading-skeleton-panel w-[6.25rem]" />
+        <span className="dw-segments dw-skeleton-control cds-loading-skeleton-panel w-[4.5rem]" />
+        <span className="dw-skeleton-control cds-loading-skeleton-panel w-[5.5rem]" />
         <span className="dw-skeleton-actions">
-          <span className="dw-skeleton-control cds-loading-skeleton-panel w-20" />
-          <span className="dw-skeleton-control cds-loading-skeleton-panel w-[5.75rem]" />
+          <span className="dw-skeleton-control cds-loading-skeleton-panel w-[5.25rem]" />
+          <span className="dw-skeleton-control cds-loading-skeleton-panel w-[5.5rem]" />
         </span>
       </div>}
     </div>
-    <div className="dw-gallery dw-library">
-      {frameworks ? <DesignCardPlaceholders list={false} /> : foldersWall ? <>
-        <section aria-label="文件夹">
-          <h2>文件夹 <span className="cds-loading-skeleton-line inline-block size-3" /></h2>
-          <DesignFolderPlaceholders />
-        </section>
-      </> : filtered ? <>
-        {status === 'attention' && !scoped && !search.get('tag') && !search.get('frameworkFilter') &&
-          <section aria-label="等你处理"><h2>等你处理</h2><DesignCardPlaceholders list={list} /></section>}
-        <section aria-label="全部最新更新">
-          <h2><span className="cds-loading-skeleton-line inline-block h-3.5 w-24" /></h2>
-          <DesignCardPlaceholders list={list} />
-        </section>
-      </> : <>
-        <section aria-label="等你处理">
-          <h2>等你处理 <span className="cds-loading-skeleton-line inline-block size-3" /></h2>
-          <div className="dw-skeleton-attention"><span className="cds-loading-skeleton-line h-3 w-32" /></div>
-        </section>
-        <section aria-label="全部最新更新">
-          <h2><span className="cds-loading-skeleton-line inline-block h-3.5 w-28" /></h2>
-          <DesignCardPlaceholders list={list} />
-        </section>
-      </>}
+    <div className="db-library-shell" data-has-rail={showRail || undefined}>
+      {showRail && (
+        <aside className="db-library-rail dw-skeleton-rail">
+          <div className="db-rail-top-row">
+            <div className="dw-skeleton-rail-seg">
+              <span className="cds-loading-skeleton-panel h-8 flex-1 rounded-lg" />
+              <span className="cds-loading-skeleton-panel h-8 flex-1 rounded-lg" />
+            </div>
+            <span className="db-rail-mobile-toggle cds-loading-skeleton-panel h-8 w-24 rounded-lg" />
+          </div>
+          <div className="db-rail-section db-rail-collapsible">
+            <span className="cds-loading-skeleton-line h-3 w-16" />
+            <div className="dw-skeleton-rail-list">
+              {[76, 84, 64].map((pct, i) => (
+                <div key={i} className="dw-skeleton-rail-item">
+                  <span className="cds-loading-skeleton-panel size-4 shrink-0 rounded" />
+                  <span className="cds-loading-skeleton-line h-3.5" style={{ width: `${pct}%`, animationDelay: `${i * 75}ms` }} />
+                  <span className="cds-loading-skeleton-line ml-auto h-3 w-5 shrink-0" />
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="db-rail-section db-rail-collapsible">
+            <span className="cds-loading-skeleton-line h-3 w-14" />
+            <div className="dw-skeleton-rail-list">
+              {[52, 46, 62].map((pct, i) => (
+                <div key={i} className="dw-skeleton-rail-item">
+                  <span className="cds-loading-skeleton-panel size-4 shrink-0 rounded" />
+                  <span className="cds-loading-skeleton-line h-3.5" style={{ width: `${pct}%`, animationDelay: `${(i + 3) * 75}ms` }} />
+                  <span className="cds-loading-skeleton-line ml-auto h-3 w-5 shrink-0" />
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="db-rail-section db-rail-collapsible">
+            <span className="cds-loading-skeleton-line h-3 w-12" />
+            <div className="dw-skeleton-rail-list">
+              {[70, 56, 78, 60].map((pct, i) => (
+                <div key={i} className="dw-skeleton-rail-item">
+                  <span className="cds-loading-skeleton-panel size-4 shrink-0 rounded" />
+                  <span className="cds-loading-skeleton-line h-3.5" style={{ width: `${pct}%`, animationDelay: `${(i + 6) * 75}ms` }} />
+                  <span className="cds-loading-skeleton-line ml-auto h-3 w-5 shrink-0" />
+                </div>
+              ))}
+            </div>
+          </div>
+        </aside>
+      )}
+      <div className="dw-gallery dw-library">
+        {frameworks ? <DesignCardPlaceholders list={false} /> : foldersWall ? (
+          <section aria-label="文件夹">
+            <div className="db-time-bucket-head mb-2">
+              <span className="cds-loading-skeleton-line h-4 w-20" />
+              <span className="cds-loading-skeleton-line h-3 w-10" />
+            </div>
+            <DesignFolderPlaceholders />
+          </section>
+        ) : (
+          <section aria-label="全部最新更新" className="db-time-stream">
+            <div className="db-time-bucket">
+              <div className="db-time-bucket-head">
+                <span className="cds-loading-skeleton-line h-3.5 w-12" />
+                <span className="cds-loading-skeleton-line h-3 w-20" />
+                <span className="cds-loading-skeleton-line h-3 w-36 max-w-[40%]" />
+              </div>
+              <DesignCardPlaceholders list={list} />
+            </div>
+          </section>
+        )}
+      </div>
     </div>
   </div>;
 }
@@ -94,32 +173,36 @@ function DesignLibrarySkeleton({ search }: { search: URLSearchParams }): JSX.Ele
 function DesignDraftSkeleton({ sideClosed }: { sideClosed: boolean }): JSX.Element {
   return <div className="dw-draft-loading" aria-hidden="true">
     <header className="dw-draft-loading-header" data-design-detail-skeleton>
-      <div className="dw-draft-loading-title"><span className="cds-loading-skeleton-line h-5 w-40" /></div>
+      <div className="dw-draft-loading-title"><span className="cds-loading-skeleton-line h-5 w-44" /></div>
       <div className="dw-draft-loading-actions">
-        <span className="cds-loading-skeleton-panel h-8 w-28 rounded-md" />
-        <span className="cds-loading-skeleton-panel h-8 w-8 rounded-md" />
-        <span className="cds-loading-skeleton-panel h-8 w-8 rounded-md" />
+        <span className="cds-loading-skeleton-panel h-8 w-24 rounded-lg" />
+        <span className="cds-loading-skeleton-panel h-8 w-8 rounded-lg" />
+        <span className="cds-loading-skeleton-panel h-8 w-8 rounded-lg" />
       </div>
       <div className="dw-draft-loading-tabs">
-        <span className="cds-loading-skeleton-line h-3.5 w-8" />
-        <span className="cds-loading-skeleton-line h-3.5 w-8" />
-        <span className="cds-loading-skeleton-line h-3.5 w-8" />
+        <span className="cds-loading-skeleton-line h-3.5 w-10" />
+        <span className="cds-loading-skeleton-line h-3.5 w-10" />
+        <span className="cds-loading-skeleton-line h-3.5 w-10" />
       </div>
     </header>
     <div className="dw-draft-loading-body" data-side={sideClosed ? 'off' : undefined}>
       <div className="dw-draft-loading-canvas">
         <div className="dw-draft-loading-canvas-tools">
-          <span className="cds-loading-skeleton-panel h-8 w-20 rounded-md" />
-          <span className="cds-loading-skeleton-panel h-8 w-24 rounded-md" />
-          <span className="cds-loading-skeleton-panel h-8 w-8 rounded-md" />
+          <span className="cds-loading-skeleton-panel h-8 w-20 rounded-lg" />
+          <span className="cds-loading-skeleton-panel h-8 w-24 rounded-lg" />
+          <span className="cds-loading-skeleton-panel h-8 w-8 rounded-lg" />
         </div>
-        <div className="dw-draft-loading-preview cds-loading-skeleton-panel" />
-        <span className="cds-loading-skeleton-line h-3 w-28" />
+        <div className="dw-draft-loading-preview cds-loading-skeleton-panel">
+          <div className="dw-draft-loading-orb">
+            <CdsGemLoader size="lg" />
+          </div>
+        </div>
+        <span className="cds-loading-skeleton-line h-3 w-32" />
       </div>
       {!sideClosed && <aside className="dw-draft-loading-side">
-        {['当前画面', '需求', '说明', '反馈', '资料'].map(label => <div key={label}>
-          <span className="cds-loading-skeleton-line h-3.5 w-12" />
-          <span className="cds-loading-skeleton-line h-3 w-24 max-w-full" />
+        {['当前画面', '需求', '说明', '反馈', '资料'].map((label, idx) => <div key={label}>
+          <span className="cds-loading-skeleton-line h-3.5 w-14" style={{ animationDelay: `${idx * 80}ms` }} />
+          <span className="cds-loading-skeleton-line h-3 w-32 max-w-full" style={{ animationDelay: `${idx * 80 + 40}ms` }} />
         </div>)}
       </aside>}
     </div>
@@ -128,39 +211,93 @@ function DesignDraftSkeleton({ sideClosed }: { sideClosed: boolean }): JSX.Eleme
 
 export function DesignBoardStudioSkeleton({ boardId }: { boardId?: string | null }): JSX.Element {
   const cleanId = boardId?.trim() || '';
-  const statusText = cleanId ? `正在读取草稿 ${cleanId}...` : '正在读取草稿...';
+  const statusTitle = cleanId ? `正在读取草稿 ${cleanId}` : '正在读取草稿';
   return <div
     className="db-studio-shell db-board-loading-studio"
     data-design-board-skeleton
     data-testid="board-studio-loading-skeleton"
   >
-    <header className="db-canvas-topbar" aria-hidden="true">
+    <header className="db-canvas-topbar db-board-loading-topbar" aria-hidden="true">
       <div className="db-topbar-cluster">
         <CdsGem mode="brand" detail="simple" className="db-brand-gem" />
-        <span className="cds-loading-skeleton-panel h-7 w-16 rounded-full" />
-        <span className="cds-loading-skeleton-panel h-7 w-52 max-w-[42vw] rounded-full" />
+        <span className="cds-loading-skeleton-panel db-board-loading-pill db-board-loading-pill--back" />
+        <span className="cds-loading-skeleton-panel db-board-loading-pill db-board-loading-pill--title" />
+        <span className="cds-loading-skeleton-panel db-board-loading-pill db-board-loading-pill--sheet db-board-loading-desktop-only" />
+        <span className="cds-loading-skeleton-panel db-board-loading-pill db-board-loading-pill--scope db-board-loading-desktop-only" />
       </div>
       <div className="db-topbar-cluster">
-        <span className="cds-loading-skeleton-panel h-7 w-24 rounded-full" />
-        <span className="cds-loading-skeleton-panel h-7 w-16 rounded-full" />
-        <span className="cds-loading-skeleton-panel h-7 w-16 rounded-full" />
+        <span className="cds-loading-skeleton-panel db-board-loading-pill db-board-loading-pill--compare db-board-loading-desktop-only" />
+        <span className="cds-loading-skeleton-panel db-board-loading-pill db-board-loading-pill--icon db-board-loading-desktop-only" />
+        <span className="cds-loading-skeleton-panel db-board-loading-pill db-board-loading-pill--icon db-board-loading-desktop-only" />
+        <span className="cds-loading-skeleton-panel db-board-loading-pill db-board-loading-pill--cta" />
       </div>
     </header>
     <div className="db-canvas-stage db-board-loading-stage">
-      <div className="db-board-loading-badge">
-        <CdsGemLoader size="md" label={statusText} />
+      <div className="db-board-loading-badge" data-testid="board-loading-status-badge">
+        <CdsGemLoader size="lg" />
+        <div className="db-board-loading-copy">
+          <strong>{statusTitle}</strong>
+          <span>同步画框 · 还原视口</span>
+        </div>
       </div>
       <div className="db-board-loading-grid" aria-hidden="true">
         {[0, 1, 2, 3].map(idx => <div key={idx} className="db-board-loading-frame">
-          <div className="flex items-center gap-2">
-            <span className="cds-loading-skeleton-line h-3 w-10 rounded" />
-            <span className="cds-loading-skeleton-line h-3 w-28 rounded" />
+          <div className="db-board-loading-frame-head">
+            <span className="cds-loading-skeleton-line db-board-loading-frame-num" style={{ animationDelay: `${idx * 120}ms` }} />
+            <span className="cds-loading-skeleton-line db-board-loading-frame-title" style={{ animationDelay: `${idx * 120 + 40}ms` }} />
           </div>
-          <div className="cds-loading-skeleton-panel db-board-loading-art" />
+          <div
+            className="cds-loading-skeleton-panel db-board-loading-art"
+            style={{ animationDelay: `${idx * 140}ms` }}
+          />
         </div>)}
+      </div>
+      <div className="db-board-loading-dock" aria-hidden="true">
+        <span className="cds-loading-skeleton-panel db-board-loading-pill db-board-loading-pill--dock-sm" />
+        <span className="cds-loading-skeleton-panel db-board-loading-pill db-board-loading-pill--dock-sm" />
+        <span className="cds-loading-skeleton-panel db-board-loading-pill db-board-loading-pill--dock-md" />
+        <span className="cds-loading-skeleton-panel db-board-loading-pill db-board-loading-pill--dock-sm" />
+        <span className="cds-loading-skeleton-panel db-board-loading-pill db-board-loading-pill--dock-sm" />
       </div>
     </div>
   </div>;
+}
+
+export function DesignBoardPresentSkeleton({
+  boardId,
+  frameCode,
+  embed,
+}: {
+  boardId?: string | null;
+  frameCode?: string | null;
+  embed?: boolean;
+}): JSX.Element {
+  const cleanId = boardId?.trim() || '';
+  const cleanFrame = frameCode?.trim() || '';
+  const statusTitle = embed ? '正在打开只读嵌入视图' : '正在打开草稿演示画面';
+  return (
+    <div className="db-present-loading-stage" role="status" aria-label={statusTitle} aria-busy="true">
+      <div className="db-present-loading-card">
+        <div className="cds-loading-skeleton-panel db-present-loading-canvas" aria-hidden="true" />
+        <div className="db-board-loading-badge db-present-loading-badge">
+          <CdsGemLoader size="lg" />
+          <div className="db-board-loading-copy">
+            <strong>{statusTitle}</strong>
+            <span>{cleanId ? `${cleanId}${cleanFrame ? ` · ${cleanFrame}` : ''}` : '准备演示画框'}</span>
+          </div>
+        </div>
+      </div>
+      <div className="db-present-loading-reel" aria-hidden="true">
+        {[0, 1, 2, 3, 4].map(i => (
+          <span
+            key={i}
+            className="cds-loading-skeleton-panel db-present-loading-reel-thumb"
+            style={{ animationDelay: `${i * 95}ms` }}
+          />
+        ))}
+      </div>
+    </div>
+  );
 }
 
 export function DesignWorkspaceSkeleton({ search }: { search: URLSearchParams }): JSX.Element {

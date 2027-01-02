@@ -223,7 +223,7 @@ function AuthForm({ preview, status, needsBootstrap }: {
     >
       <div className="cds-auth-mark" aria-hidden>
         {/* 登录卡是品牌标的主舞台:一次性逐面组装入场,之后切面轮流闪辉 */}
-        <CdsGem mode="brand" entrance className="h-10 w-10" />
+        <CdsGem mode="brand" entrance className="h-14 w-14" />
         <span className="cds-auth-secure">
           <span className="cds-auth-pulse" />
           same-origin · secure

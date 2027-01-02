@@ -11,7 +11,7 @@ export type PreviewLoginContext = { project?: string; branch?: string; pullReque
 export function PreviewAccessFrame({ children }: { children: ReactNode }) {
   const { theme, setTheme } = useTheme();
   return <main className="pv-access">
-    <header><Link to="/"><CdsGem detail="simple" className="h-6 w-6" /> CDS</Link>
+    <header><Link to="/"><CdsGem detail="simple" className="h-8 w-8" /> CDS</Link>
       <button aria-label={theme === 'dark' ? '切换浅色' : '切换深色'} type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
         {theme === 'dark' ? <Sun /> : <Moon />}
       </button>

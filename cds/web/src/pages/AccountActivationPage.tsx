@@ -84,7 +84,7 @@ function Activation({ invitation }: { invitation: string }): JSX.Element {
   return (
     <main className="flex h-dvh flex-col overflow-y-auto bg-background px-4 py-8 text-foreground">
       <section className="m-auto w-full max-w-md space-y-6 rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-9">
-        <div className="flex items-center gap-2 font-semibold"><CdsGem className="size-7" />Cloud Dev Suite</div>
+        <div className="flex items-center gap-2 font-semibold"><CdsGem className="size-9" />Cloud Dev Suite</div>
         {unavailable ? <>
           <h1 className="text-2xl font-semibold">{unavailable === 'invalid' ? '此链接已失效' : '暂时无法核对邀请'}</h1>
           {unavailable === 'invalid' ? <p className="text-base leading-relaxed text-muted-foreground" role="alert">

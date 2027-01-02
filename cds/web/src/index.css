@@ -1717,13 +1717,13 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     position: relative;
     display: block;
     flex: none;
-    width: 2.15rem;
-    height: 2.15rem;
+    width: 2.5rem;
+    height: 2.5rem;
     border-radius: 50%;
     overflow: hidden;
   }
-  .cds-rail-avatar .cds-navigation-mark { width: 2.25rem; height: 2.25rem; }
-  [data-theme='dark'] .cds-navigation-mark { outline: 1px solid hsl(var(--foreground) / .20); }
+  .cds-rail-avatar .cds-navigation-mark { width: 2.75rem; height: 2.75rem; }
+  [data-theme='dark'] .cds-navigation-mark { outline: 0; }
   .cds-navigation-mark .cds-black-hole { filter: none; }
   .cds-navigation-mark > img {
     position: absolute;
@@ -1737,23 +1737,28 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
   .cds-black-hole {
     flex: none;
     overflow: visible;
-    filter: drop-shadow(0 0 1px hsl(var(--foreground) / 0.3));
+    filter: none;
   }
   .cds-black-hole[data-tone="amber"] {
-    filter: drop-shadow(0 0 3px hsl(var(--primary) / 0.55));
+    filter: none;
   }
   .cds-black-hole[data-entrance] {
-    animation: cds-hole-appear 480ms ease-out both;
+    animation: cds-hole-appear 480ms cubic-bezier(0.22, 0.8, 0.24, 1) both;
   }
   .cds-black-hole[data-mode="loader"] {
     animation: cds-hole-load 1.8s ease-in-out infinite;
   }
+  .cds-logo-loader-mark[data-orbit-active="true"] > .cds-black-hole[data-mode="loader"] {
+    animation: none;
+    opacity: 1;
+  }
   @keyframes cds-hole-appear {
-    from { transform: scale(.62); opacity: 0; }
+    from { transform: scale(.76); opacity: 0; }
     to { transform: scale(1); opacity: 1; }
   }
+  /* 原生黑洞自带吸积盘帧动画，静态兜底严禁旋转或叠外圈，仅作极轻稳态呼吸 */
   @keyframes cds-hole-load {
-    50% { transform: scale(.88) rotate(-10deg); opacity: .65; }
+    50% { opacity: .82; }
   }
 
   .cds-logo-loader {
@@ -1767,8 +1772,27 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
     flex: none;
     align-items: center;
     justify-content: center;
+    border-radius: 50%;
+    overflow: hidden;
     color: currentColor;
-    filter: drop-shadow(0 0 0.625rem hsl(var(--primary) / 0.16));
+    filter: none;
+  }
+  .cds-logo-loader-mark[data-gem-size="xs"] { width: 1.375rem; height: 1.375rem; }
+  .cds-logo-loader-mark[data-gem-size="sm"] { width: 1.75rem; height: 1.75rem; }
+  .cds-logo-loader-mark[data-gem-size="md"] { width: 2.5rem; height: 2.5rem; }
+  .cds-logo-loader-mark[data-gem-size="lg"] { width: 3.375rem; height: 3.375rem; }
+  .cds-logo-loader-mark[data-gem-size="xl"] { width: 4.5rem; height: 4.5rem; }
+
+  .cds-black-hole-sprite {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 800%;
+    height: 700%;
+    max-width: none;
+    background-repeat: no-repeat;
+    background-size: 100% 100%;
+    pointer-events: none;
+    will-change: transform;
   }
 
   .cds-rail-brand-title {
@@ -5339,10 +5363,51 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
   .cds-loading-skeleton-panel {
     position: relative;
     overflow: hidden;
-    background: hsl(var(--foreground) / 0.12);
-    /* Preserve the existing box size while removing the washed-out outline. */
+    background: hsl(var(--foreground) / 0.085);
+    /* Preserve the existing box size while removing harsh borders. */
     border: 1px solid transparent;
-    animation: cds-loading-skeleton-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+    isolation: isolate;
+  }
+
+  .cds-loading-skeleton-panel {
+    box-shadow: inset 0 1px 0 hsl(0 0% 100% / 0.34);
+  }
+
+  [data-theme='dark'] .cds-loading-skeleton-line,
+  [data-theme='dark'] .cds-loading-skeleton-panel {
+    background: hsl(var(--foreground) / 0.09);
+  }
+
+  [data-theme='dark'] .cds-loading-skeleton-panel {
+    box-shadow: inset 0 1px 0 hsl(40 30% 96% / 0.065);
+  }
+
+  .cds-loading-skeleton-line::after,
+  .cds-loading-skeleton-panel::after {
+    content: '';
+    position: absolute;
+    inset: -12% -65%;
+    pointer-events: none;
+    background: linear-gradient(
+      105deg,
+      transparent 32%,
+      rgba(255, 255, 255, 0.54) 50%,
+      transparent 68%
+    );
+    transform: translate3d(-115%, 0, 0);
+    animation: cds-loading-skeleton-sheen 1.65s cubic-bezier(0.22, 0.8, 0.24, 1) infinite;
+    animation-delay: inherit;
+    will-change: transform;
+  }
+
+  [data-theme='dark'] .cds-loading-skeleton-line::after,
+  [data-theme='dark'] .cds-loading-skeleton-panel::after {
+    background: linear-gradient(
+      105deg,
+      transparent 30%,
+      rgba(255, 250, 242, 0.085) 50%,
+      transparent 70%
+    );
   }
 
   .cds-loading-skeleton-line {
@@ -5374,12 +5439,12 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
   }
 }
 
-@keyframes cds-loading-skeleton-pulse {
-  0%, 100% {
-    opacity: 1;
+@keyframes cds-loading-skeleton-sheen {
+  0% {
+    transform: translate3d(-115%, 0, 0);
   }
-  50% {
-    opacity: 0.72;
+  100% {
+    transform: translate3d(115%, 0, 0);
   }
 }
 
@@ -5422,9 +5487,21 @@ html select:not([multiple]):not([size]):not(.appearance-none):dir(rtl) {
 @media (prefers-reduced-motion: reduce) {
   .cds-branch-card-busy::after,
   .cds-loading-skeleton-line,
-  .cds-loading-skeleton-panel {
+  .cds-loading-skeleton-panel,
+  .cds-loading-skeleton-line::after,
+  .cds-loading-skeleton-panel::after {
     animation: none;
   }
+  .cds-loading-skeleton-line::after,
+  .cds-loading-skeleton-panel::after {
+    opacity: 0;
+  }
+}
+
+:root.cds-reduced-motion .cds-loading-skeleton-line::after,
+:root.cds-reduced-motion .cds-loading-skeleton-panel::after {
+  animation: none;
+  opacity: 0;
 }
 
 /* ── 分支卡片浅色模式对比增强（2026-07-14，含 Codex P2「勿吞状态样式」修复）──

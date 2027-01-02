@@ -1,5 +1,5 @@
 import { Activity, AlertCircle, ArrowUpLeft, Bell, Check, Clock, Columns2, Edit3, Folder, FolderPlus, GitMerge, Grid2X2, Hash, Layers, LayoutGrid, Link2, List, Maximize, MessageSquare, MoreHorizontal, Plus, Search, Sparkles, Trash2, X } from 'lucide-react';
-import { CdsGem } from '@/components/brand/CdsGem';
+import { CdsGem, CdsGemLoader } from '@/components/brand/CdsGem';
 import { MotionLink as Link, useLastReturnedSurfaceCard } from '@/components/layout/RouteMotion';
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { SurfaceCard } from '@/components/layout/SurfaceCard';
@@ -565,6 +565,7 @@ function DesignArtwork({ entry, version, theme }: DesignArtworkProps) {
 function DesignCover({ projectId, entry, version, theme, pending, richFallback, folder }: {
   projectId: string; entry?: DesignEntry; version: DesignVersion; theme: DesignTheme; pending?: boolean; richFallback?: boolean; folder?: boolean;
 }) {
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const screen = version.screens.find(scene => version.renders?.[scene.id]?.[theme])
     ?? version.screens.find(scene => version.renders?.[scene.id]);
@@ -574,9 +575,31 @@ function DesignCover({ projectId, entry, version, theme, pending, richFallback, 
     ?? version.cover ?? shot?.[selectedTheme];
   if (render) {
     const src = designArtifact(projectId, render.id);
-    if (folder || failedSrc !== src || !richFallback) {
-      return <LibraryCoverImage key={src} src={src} folder={folder}
-        onError={!folder && richFallback ? () => setFailedSrc(src) : undefined} />;
+    if (failedSrc !== src) {
+      const isLoaded = loadedSrc === src;
+      return (
+        <div
+          className={`dw-cover-stage${folder ? ' dw-cover-stage--folder' : ''}${isLoaded ? ' is-loaded' : ''}`}
+          data-cover-state={isLoaded ? 'loaded' : 'loading'}
+        >
+          <div className="dw-cover-loader" aria-hidden="true">
+            <span className="dw-cover-loader-sheen cds-loading-skeleton-panel" />
+            {!folder && (
+              <span className="dw-cover-loader-orb">
+                <CdsGemLoader size="md" active={!isLoaded} />
+              </span>
+            )}
+          </div>
+          <LibraryCoverImage
+            key={src}
+            src={src}
+            folder={folder}
+            className={`dw-cover-img${isLoaded ? ' is-loaded' : ''}`}
+            onLoad={() => setLoadedSrc(src)}
+            onError={() => setFailedSrc(src)}
+          />
+        </div>
+      );
     }
   }
   if (richFallback) return <DesignMicroCoverSvg folder={folder} entry={entry} version={version} theme={theme} />;
@@ -839,15 +862,20 @@ function BoardRealCoverOverlay({
       });
   };
 
+  const isLoaded = loadedSrc === src;
+
   return (
-    <LibraryCoverImage
-      key={`${src}#${retrySeq}`}
-      src={src}
-      folder={folder}
-      className={`db-paper-cover-img${loadedSrc === src ? ' is-loaded' : ''}`}
-      onLoad={() => setLoadedSrc(src)}
-      onError={handleCoverError}
-    />
+    <>
+      {!isLoaded && !folder && <span className="db-paper-cover-pending-sheen cds-loading-skeleton-panel" aria-hidden="true" />}
+      <LibraryCoverImage
+        key={`${src}#${retrySeq}`}
+        src={src}
+        folder={folder}
+        className={`db-paper-cover-img${isLoaded ? ' is-loaded' : ''}`}
+        onLoad={() => setLoadedSrc(src)}
+        onError={handleCoverError}
+      />
+    </>
   );
 }
 
