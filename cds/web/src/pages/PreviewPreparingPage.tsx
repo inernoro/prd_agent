@@ -31,7 +31,7 @@ export function PreviewPreparingSurface({
         <section className="max-w-[47.5rem] [text-shadow:0_2px_2.125rem_rgba(0,0,0,0.72)]">
           <div className="mb-7 inline-flex items-center gap-2.5 font-mono text-[0.6875rem] uppercase tracking-[0.28em] text-white/68">
             {/* 构建上下文的加载器用琥珀矿色(状态系统:building = amber) */}
-            <CdsGemLoader size="sm" mineral="amber" className="text-cyan-100" />
+            <CdsGemLoader size="lg" mineral="amber" className="text-cyan-100" />
             CDS Preview Transit
           </div>
           <h1 className={cn('leading-[0.96] tracking-normal text-white/86', compact ? 'text-[clamp(2.375rem,5vw,4.25rem)]' : 'text-[clamp(3.375rem,8vw,7.25rem)]')}>

@@ -78,7 +78,7 @@ export function AuthFormSkeleton(): JSX.Element {
   const [slow, setSlow] = useState(false);
   useEffect(() => { const timer = window.setTimeout(() => setSlow(true), 6_000); return () => window.clearTimeout(timer); }, []);
   return <div className="cds-auth-card" data-auth-form-skeleton role="status" aria-busy="true" aria-label="正在检查会话">
-    <div className="cds-auth-mark" aria-hidden><CdsGem className="h-10 w-10" /></div>
+    <div className="cds-auth-mark" aria-hidden><CdsGem className="h-14 w-14" /></div>
     <div className="cds-auth-title relative" aria-hidden>&nbsp;<span className="cds-loading-skeleton-line absolute inset-y-0 left-0 my-auto h-5 w-44 max-w-full" /></div>
     <div className="cds-auth-sub relative" aria-hidden>&nbsp;<span className="cds-loading-skeleton-line absolute inset-y-0 left-0 my-auto h-3 w-64 max-w-full" /></div>
     <div className="cds-auth-fields" aria-hidden>
@@ -127,7 +127,7 @@ export function AuthPageFrame({ children }: { children: ReactNode }): JSX.Elemen
 
       <header className="cds-auth-header">
         <Link to="/" className="cds-auth-brand" viewTransition>
-          <CdsGem detail="simple" className="h-6 w-6" />
+          <CdsGem detail="simple" className="h-8 w-8" />
           <span>Cloud Dev Suite</span>
         </Link>
         {/* 未登录页也能切主题:白天形态是刻意设计过的,不该藏到登录后才被发现。 */}

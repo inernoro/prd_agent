@@ -325,7 +325,7 @@ export function HomePage(): JSX.Element {
           <nav className="cdsh-nav">
             <Link className="cdsh-brand" to="/">
               <span className="cdsh-logo">
-                <CdsGem mode="brand" detail="simple" className="h-[1.875rem] w-[1.875rem]" />
+                <CdsGem mode="brand" detail="simple" className="h-9 w-9" />
               </span>
               <b>Cloud Dev Suite</b>
             </Link>
@@ -491,7 +491,7 @@ export function HomePage(): JSX.Element {
           <div className="cdsh-footer-grid">
             <div className="cdsh-footer-brand">
               <div className="cdsh-brand">
-                <CdsGem mode="brand" detail="simple" className="h-7 w-7" />
+                <CdsGem mode="brand" detail="simple" className="h-9 w-9" />
                 <b>Cloud Dev Suite</b>
               </div>
               <p>Branch-native control plane for the whole stack.</p>

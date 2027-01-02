@@ -13,7 +13,7 @@ import { MotionLink, RouteMotionCommit, rememberRouteFocus, setLastReturnedSurfa
 import { cardSnapshot } from '@/components/layout/CardVisit';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
-import { DesignBoardStudioSkeleton, DesignWorkspaceSkeleton } from '@/components/skeletons/MenuWorkspaceSkeletons';
+import { DesignBoardPresentSkeleton, DesignBoardStudioSkeleton, DesignWorkspaceSkeleton } from '@/components/skeletons/MenuWorkspaceSkeletons';
 import { ApiError, apiRequest, apiUrl } from '@/lib/api';
 import { requestAgentAccess } from '@/lib/agent-onboarding';
 import type { DesignComment, DesignEntry, DesignReviewer, DesignScreen, DesignTheme, DesignUpgrade, DesignVersion, DesignViewerState, DesignWorkspace } from '../../../src/shared/design-workspace';
@@ -2590,7 +2590,11 @@ export function DesignWorkspacePage() {
           </div>
         </header>
         <div className="db-present-spotlight">
-          <ContentLoading variant="panel" label="正在打开草稿演示画面" />
+          <DesignBoardPresentSkeleton
+            boardId={boardId}
+            frameCode={requestedFrame}
+            embed={requestedEmbedMode}
+          />
         </div>
       </main>
     );

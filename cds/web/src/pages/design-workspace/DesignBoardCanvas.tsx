@@ -9247,6 +9247,7 @@ export function DesignBoardCanvas({
                     width: `${isMobile ? mobileViewportW : frame.width}px`,
                     height: `${isMobile ? mobileViewportH : frame.height}px`,
                     borderRadius: frameRadius,
+                    ['--db-unfold-delay' as string]: `${Math.min(frameIndex, 5) * 38}ms`,
                   }}
                 >
                   <div
