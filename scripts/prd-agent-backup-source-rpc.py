@@ -90,8 +90,13 @@ MEMORY_WATCH = r"""
 set -eu
 export LC_ALL=C
 psi=0
+headroom() {
+    (( available >= $1 * 1024 && available + swap >= $2 * 1024 ))
+}
 check_memory() {
-    local key value unit rest avg available='' swap='' pressure=''
+    local key value unit rest avg pressure=''
+    available=''
+    swap=''
     while read -r key value unit rest; do
         case "$key $unit" in
             "MemAvailable: kB") available=$value ;;
@@ -103,11 +108,29 @@ check_memory() {
     done < /proc/pressure/memory || return 1
     [[ $available =~ ^[0-9]+$ && $swap =~ ^[0-9]+$ && $pressure =~ ^[0-9]+([.][0-9]+)?$ ]] || return 1
     # Swap is extra insurance. It cannot substitute for physical memory.
-    (( available >= $1 * 1024 && available + swap >= $2 * 1024 )) || return 1
+    headroom "$1" "$2" || return 1
     psi=$((10#${pressure%%.*}))
     if (( psi >= 2 )); then return 2; fi
     return 0
 }
+if [[ $0 == backup-handoff ]]; then
+    # No exporter is running here. Keep the runtime floors even while
+    # waiting, then require full admission headroom and a quiet 10 seconds.
+    stable=0
+    for ((sample=0; sample<30; sample++)); do
+        result=0
+        check_memory 256 768 || result=$?
+        if (( result != 0 && result != 2 )); then exit 75; fi
+        if (( sample > 0 && psi < 1 )) && headroom 384 1280; then
+            stable=$((stable + 1))
+            if (( stable == 5 )); then exit 0; fi
+        else
+            stable=0
+        fi
+        sleep 2 || exit 75
+    done
+    exit 75
+fi
 if ! check_memory 384 1280; then
     echo 'memory-guard: admission refused' >&2
     exit 75
@@ -154,8 +177,8 @@ wait "$child"
 """
 
 
-def guarded_command(command):
-    return ['bash', '-c', MEMORY_WATCH, 'backup-guard', *command]
+def guarded_command(command, *, handoff=False):
+    return ['bash', '-c', MEMORY_WATCH, 'backup-handoff' if handoff else 'backup-guard', *command]
 
 
 def timed_export(command, seconds):
@@ -170,6 +193,27 @@ def require_memory():
         raise MemoryError('Backup admission refused')
 
 
+def wait_for_stage(deadline, label):
+    # Charge the wait to this stream, including the last index handoff.
+    check_reserve()
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError('Shared dump budget exhausted')
+    try:
+        result = subprocess.run(guarded_command([], handoff=True), stdin=subprocess.DEVNULL,
+                                timeout=min(60, remaining))
+    except subprocess.TimeoutExpired as exc:
+        if remaining <= 60:
+            raise TimeoutError('Shared dump budget exhausted') from exc
+        raise MemoryError('Backup handoff timed out') from exc
+    if result.returncode:
+        raise MemoryError('Backup handoff refused')
+    check_reserve()
+    if time.monotonic() >= deadline:
+        raise TimeoutError('Shared dump budget exhausted')
+    syslog.syslog(syslog.LOG_INFO, f'prd-agent backup admission stable before {label}')
+
+
 def stream_snapshot(root, output):
     """Same fixed dump scope as the disk job. Only logs and proofs stay on production."""
     with SOURCE_LOCK.open('a') as lock:
@@ -182,7 +226,10 @@ def stream_snapshot(root, output):
             records = {}
             deadline = time.monotonic() + STREAM_DUMP_BUDGET
             for label in STREAM_ORDER:
-                check_reserve()
+                if records:
+                    wait_for_stage(deadline, label)
+                else:
+                    check_reserve()
                 remaining = int(deadline - time.monotonic())
                 if remaining <= 0:
                     raise TimeoutError('Shared dump budget exhausted')
@@ -211,14 +258,21 @@ def stream_snapshot(root, output):
                 records[label + '.archive.gz'] = {'bytes': total, 'sha256': h.hexdigest()}
                 output.write(struct.pack('!I', 0))
                 output.flush()
-            check_reserve()
-            require_memory()
+            wait_for_stage(deadline, 'indexes')
             query = ('const out={};for(const name of ' + json.dumps(DATABASES) + '){'
                      'const d=db.getSiblingDB(name);out[name]=d.getCollectionInfos({type:"collection"})'
                      '.map(c=>({name:c.name,indexes:d.getCollection(c.name).getIndexes()}));}'
                      'print(EJSON.stringify(out));')
-            indexes = subprocess.check_output(['docker', 'exec', 'prdagent-mongodb', 'mongosh',
-                                               '--quiet', '--eval', query], timeout=120)
+            # The container rechecks admission at exec, just like each dump.
+            index_cmd = timed_export(['mongosh', '--quiet', '--eval', query], 120)
+            try:
+                indexes = subprocess.check_output(['docker', 'exec', 'prdagent-mongodb', *index_cmd],
+                                                  stdin=subprocess.DEVNULL, timeout=120)
+            except subprocess.CalledProcessError as exc:
+                if exc.returncode == 75:
+                    raise MemoryError('Memory guard stopped index snapshot') from exc
+                raise
+            check_reserve()
             if set(json.loads(indexes)) != set(DATABASES):
                 raise RuntimeError('Missing index snapshot')
             (root / 'indexes.json').write_bytes(indexes)
