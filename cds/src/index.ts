@@ -205,7 +205,7 @@ import { pendingDeployRoute, pendingDeployBody } from './services/branch-operati
 import './load-env.js';
 import { parseCsv } from './util/parse-csv.js';
 import type { BranchEntry, BuildProfile } from './types.js';
-import { bootExit, enrolled, enrollMain, mainCandidate, mainOrder, proofFor, verifyMainStart } from './services/main-recovery.js';
+import { bootExit, enrolled, enrollMain, infrastructureProof, mainCandidate, mainOrder, proofFor, verifyMainStart } from './services/main-recovery.js';
 import { combinedOutput } from './types.js';
 import { backfillReportReadScope } from './services/connection/pairing-service.js';
 import { withAlarmDeliveryHistory } from './services/alarm-delivery-history.js';
@@ -4871,7 +4871,8 @@ janitorService.setRemoveFn(async id => {
             const effective = profiles().find(p => p.id === profileId);
             if (!effective || enrolled(branch,svc,effective)) continue;
             const current = () => available() && !branchOperationCoordinator.getActiveOperations(branch.id).length;
-            if (await enrollMain(host(),branch,svc,effective,found,current,() => probe(svc.hostPort,profile))) {
+            if (await enrollMain(host(),branch,svc,effective,found,current,() => probe(svc.hostPort,profile),
+              () => infrastructureProof(host(),branch,effective,profiles(),stateService.getInfraServicesForProject(branch.projectId),probe))) {
               stateService.save([{kind:'branches',id:branch.id}]);
               await stateService.flush(branch.projectId);
               activeServerEventLogStore?.record({category:'container',severity:'info',source:'auto-restart',

@@ -17,12 +17,13 @@ type Native = {
   Id: string; Name: string; Image: string; ref: string; labels: Record<string,string>;
   ports: Record<string, {HostPort: string}[]>; Mounts: Mount[];
   status: string; started: string; health?: string;
+  networks?: Record<string,{NetworkID?:string}>;
 };
 
 async function inspect(host: Host, name: string): Promise<Native> {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name)) throw Error('invalid-runtime');
   const fields = {Id:'.Id', Name:'.Name', Image:'.Image', ref:'.Config.Image', labels:'.Config.Labels',
-    ports:'.HostConfig.PortBindings', Mounts:'.Mounts', status:'.State.Status', started:'.State.StartedAt'};
+    ports:'.HostConfig.PortBindings', networks:'.NetworkSettings.Networks', Mounts:'.Mounts', status:'.State.Status', started:'.State.StartedAt'};
   const format = '{' + Object.entries(fields).map(([key,v]) => '"' + key + '":{{json ' + v + '}}').join(',')
     + ',"health":{{if index .State "Health"}}{{json .State.Health.Status}}{{else}}null{{end}}}';
   const result = await host.shell.exec("docker container inspect --format '" + format + "' " + name,
@@ -31,9 +32,9 @@ async function inspect(host: Host, name: string): Promise<Native> {
   return JSON.parse(result.stdout);
 }
 
-function owned(host: Host, n: Native, project: string, name: string, port: number, target: number) {
+function matchesProject(host: Host, n: Native, project: string, name: string, port: number, target: number) {
   const l = n.labels;
-  return n.Name === '/' + name && l['cds.managed'] === 'true' && l['cds.instance'] === host.instance
+  return n.Name === '/' + name && l['cds.managed'] === 'true'
     && l['cds.project.id'] === project && !!host.network && l['cds.network'] === host.network
     && port > 0 && n.ports?.[target + '/tcp']?.some(p => p.HostPort === String(port));
 }
@@ -51,13 +52,13 @@ export function mainCandidate(b: BranchEntry, s: ServiceState) {
   return true;
 }
 
-type Proof = { id:string; stop:string; intent:string; proof:string; at:number };
+type Proof = { id:string; stop:string; infra:string; intent:string; proof:string; at:number };
 function proofs(b: BranchEntry): Proof[] {
   if (!b.mainBootProofs) return [];
-  if (Buffer.byteLength(b.mainBootProofs) > 49_000) throw Error('main-proof-capacity');
+  if (Buffer.byteLength(b.mainBootProofs) > 65_000) throw Error('main-proof-capacity');
   const rows: Proof[] = JSON.parse(b.mainBootProofs);
   if (!Array.isArray(rows) || rows.length > 128 || !rows.every(row =>
-    [row.id,row.stop,row.intent,row.proof].every(value => /^[a-f0-9]{64}$/.test(value)) && Number.isSafeInteger(row.at))) {
+    [row.id,row.stop,row.infra,row.intent,row.proof].every(value => /^[a-f0-9]{64}$/.test(value)) && Number.isSafeInteger(row.at))) {
     throw Error('main-proof-invalid');
   }
   return rows;
@@ -99,7 +100,7 @@ async function runtimeProof(host: Host, b: BranchEntry, s: ServiceState, p: Buil
     || proofs(b).some(row => row.at > stopped && row.id !== id
       && Object.values(b.services).some(other => other.containerId === row.id)));
   if (n.Id !== id || n.status !== (running ? 'running' : 'exited') || (running && n.health && n.health !== 'healthy')
-    || !owned(host,n,b.projectId,s.containerName,s.hostPort,p.containerPort)
+    || l['cds.instance'] !== host.instance || !matchesProject(host,n,b.projectId,s.containerName,s.hostPort,p.containerPort)
     || l['cds.type'] !== 'app' || l['cds.branch.id'] !== b.id || l['cds.profile.id'] !== s.profileId
     || !/^sha256:[0-9a-f]{64}$/.test(n.Image) || (n.ref !== s.deployedImage && n.ref !== n.Image)
     || !(Date.parse(n.started) > 0) || (b.lastStopSource && b.lastStopSource !== 'crash' && !partial && !(Date.parse(n.started) > stopped))) {
@@ -143,7 +144,7 @@ async function runtimeProof(host: Host, b: BranchEntry, s: ServiceState, p: Buil
 }
 
 export async function enrollMain(host: Host,b: BranchEntry,s: ServiceState,p: BuildProfile,found: ObservedContainer,
-  eligible: () => boolean, ready: () => Promise<boolean>) {
+  eligible: () => boolean, ready: () => Promise<boolean>, inspectInfra: () => Promise<string>) {
   const id = found.containerId;
   const snapshot = intent(b,s,p), stop = stopStamp(b);
   const current = () => eligible() && mainCandidate(b,s) && b.status === 'running' && s.status === 'running'
@@ -153,16 +154,59 @@ export async function enrollMain(host: Host,b: BranchEntry,s: ServiceState,p: Bu
       && s.servingRuntime.containerName === s.containerName && s.servingRuntime.hostPort === s.hostPort));
   if (!found.running || !id || !/^[a-f0-9]{64}$/.test(id) || !current() || enrolled(b,s,p)) return false;
   const proof = await runtimeProof(host,b,s,p,id,true);
-  if (!current() || !await ready() || !current() || await runtimeProof(host,b,s,p,id,true) !== proof || !current()) return false;
+  const infra = await inspectInfra();
+  if (!current() || !await ready() || !current() || await runtimeProof(host,b,s,p,id,true) !== proof || !current()
+    || await inspectInfra() !== infra || !current()) return false;
   const active = new Set(Object.values(b.services).filter(other => other !== s).map(other => other.containerId));
   const rows = proofs(b).filter(row => active.has(row.id));
   if (rows.length >= 128 || active.has(id)) throw Error('main-proof-capacity');
-  const next = JSON.stringify([...rows,{id,stop,intent:snapshot,proof,at:Date.now()}]);
-  if (Buffer.byteLength(next) > 49_000) throw Error('main-proof-capacity');
+  const next = JSON.stringify([...rows,{id,stop,infra,intent:snapshot,proof,at:Date.now()}]);
+  if (Buffer.byteLength(next) > 65_000) throw Error('main-proof-capacity');
   b.mainBootProofs = next;
   s.containerId = id;
   if (s.servingRuntime) s.servingRuntime.containerId = id;
   return true;
+}
+
+// No adoption or infra mutation. Only pre-instance dependencies can use the
+// legacy path. Require immutable native ID, real network membership and volume
+// identity on both sides of readiness, then compare against the pre-boot pin.
+function dependencyIdentity(host: Host, d: InfraService, n: Native) {
+  const l = n.labels;
+  const legacy = !Object.hasOwn(l,'cds.instance');
+  if (!matchesProject(host,n,d.projectId,d.containerName,d.hostPort,d.containerPort)
+    || d.scope === 'system' || d.status !== 'running' || l['cds.type'] !== 'infra'
+    || l['cds.service.id'] !== d.id || n.status !== 'running' || (n.health && n.health !== 'healthy')
+    || (!legacy && l['cds.instance'] !== host.instance)
+    || !/^[a-f0-9]{64}$/.test(n.Id)) throw Error('infra-unconfirmed');
+  const network = n.networks?.[host.network]?.NetworkID;
+  if (legacy && (!network || !/^[a-f0-9]{64}$/.test(network)
+    || (Object.hasOwn(l,'cds.protected') && l['cds.protected'] !== 'true')
+    || !/^sha256:[a-f0-9]{64}$/.test(n.Image)
+    || !n.Mounts.some(m => m.Type === 'volume' && !!m.Name && !!m.Source && !!m.Destination))) {
+    throw Error('legacy-infra-unconfirmed');
+  }
+  const mounts = n.Mounts.map(m => [m.Type,m.Name,m.Source,m.Destination,m.RW]).sort();
+  return {legacy, pin:fingerprint([d.id,d.projectId,d.containerName,d.containerPort,d.hostPort,
+    n.Id,n.Image,network,legacy,mounts])};
+}
+
+export async function infrastructureProof(host: Host,b: BranchEntry,p: BuildProfile, profiles: BuildProfile[],
+  infra: InfraService[], probe: (port:number) => Promise<boolean>) {
+  const pins: string[] = [];
+  for (const key of new Set(p.dependsOn || [])) {
+    const app = profiles.find(a => a.id === key);
+    const db = infra.filter(d => d.projectId === b.projectId && (d.id === key || d.name === key));
+    if (app && !db.length) continue;
+    if (app || db.length !== 1) throw Error('ambiguous-dependency');
+    const d = db[0];
+    const first = dependencyIdentity(host,d,await inspect(host,d.containerName));
+    if (!await probe(d.hostPort) || dependencyIdentity(host,d,await inspect(host,d.containerName)).pin !== first.pin) {
+      throw Error('dependency-not-ready');
+    }
+    if (first.legacy) pins.push(first.pin);
+  }
+  return fingerprint(pins);
 }
 
 export async function verifyMainStart(host: Host,b: BranchEntry,s: ServiceState,p: BuildProfile,
@@ -170,19 +214,14 @@ export async function verifyMainStart(host: Host,b: BranchEntry,s: ServiceState,
   if (!enrolled(b,s,p)) return false;
   for (const key of new Set(p.dependsOn || [])) {
     const app = profiles.find(a => a.id === key);
-    const db = infra.filter(d => d.projectId === b.projectId && (d.id === key || d.name === key));
-    if (app && !db.length) {
-      const dep = b.services[key];
-      if (!dep || dep.status !== 'running' || !enrolled(b,dep,app)
-        || !await probe(dep.hostPort,app) || await runtimeProof(host,b,dep,app,dep.containerId!,true) !== proofFor(b,dep)?.proof) return false;
-    } else if (!app && db.length === 1 && db[0].status === 'running') {
-      const d = db[0], n = await inspect(host,d.containerName);
-      if (!owned(host,n,b.projectId,d.containerName,d.hostPort,d.containerPort) || n.labels['cds.type'] !== 'infra'
-        || n.labels['cds.service.id'] !== d.id || n.status !== 'running' || (n.health && n.health !== 'healthy')
-        || !await probe(d.hostPort)) return false;
-    } else return false;
+    if (!app) continue;
+    const dep = b.services[key];
+    if (!dep || dep.status !== 'running' || !enrolled(b,dep,app)
+      || !await probe(dep.hostPort,app) || await runtimeProof(host,b,dep,app,dep.containerId!,true) !== proofFor(b,dep)?.proof) return false;
   }
-  return await runtimeProof(host,b,s,p,s.containerId!,false) === proofFor(b,s)?.proof;
+  const receipt = proofFor(b,s);
+  return await infrastructureProof(host,b,p,profiles,infra,probe) === receipt?.infra
+    && await runtimeProof(host,b,s,p,s.containerId!,false) === receipt?.proof;
 }
 
 // Keep the original order outside main. Cycles and missing dependencies cannot satisfy verifyMainStart.

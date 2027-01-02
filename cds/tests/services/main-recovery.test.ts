@@ -92,7 +92,14 @@ function fixture(repoRoot='/controller') {
     dispatchRecoveredWebhookDeploys:vi.fn(),lastSuccessfulStartMs:new Map(),console:{log:vi.fn(),error:vi.fn(),warn:vi.fn()},
   };
   const worker = () => new Function(...Object.keys(deps),script)(...Object.values(deps));
-  return {apps,starts,projects,get branches(){return branches;},boot,worker,
+  function legacy() {
+    const db=native.find(n=>n.Name==='/cds-alpha-main-db');
+    delete db.labels['cds.instance'];
+    db.networks={'net-alpha':{NetworkID:'b'.repeat(64)}};
+    db.Mounts=[{Type:'volume',Name:'test-data',Destination:'/data',Source:'/volumes/test-data/_data',RW:true}];
+    return db;
+  }
+  return {apps,starts,projects,legacy,infra,get branches(){return branches;},boot,worker,
     busy:(value:boolean)=>busy=value,db:(value:boolean)=>dbReady=value,
     exitCode:(code:number)=>exit=code,
     async reboot(crashOnly=false) {
@@ -107,6 +114,44 @@ function fixture(repoRoot='/controller') {
 }
 
 describe('持久化运行证据与主机重启恢复',()=>{
+  it('缺实例标签的旧基础设施只读核验，登记后原容器就绪可恢复应用',async()=>{
+    const t=fixture(),db=t.legacy(), snapshot=structuredClone(db);
+    try {
+      await t.reboot();
+      await t.worker().tick();
+      expect(t.starts).toHaveLength(6);
+      expect(db).toEqual(snapshot);
+      expect(t.infra.some(d=>d.containerId)).toBe(false);
+    } finally {vi.restoreAllMocks();}
+  });
+  it.each(['冲突实例','空实例','替换容器','网络变化','挂载变化','未就绪','无响应'])('旧基础设施登记后%s，隔离该项目',async problem=>{
+    const t=fixture(),db=t.legacy();
+    try {
+      await t.reboot();
+      if (problem==='冲突实例') db.labels['cds.instance']='other';
+      if (problem==='空实例') db.labels['cds.instance']='';
+      if (problem==='替换容器') db.Id='d'.repeat(64);
+      if (problem==='网络变化') db.networks['net-alpha'].NetworkID='a'.repeat(64);
+      if (problem==='挂载变化') db.Mounts[0].Name='changed';
+      if (problem==='未就绪') db.health='starting';
+      if (problem==='无响应') t.db(false);
+      await t.worker().tick();
+      expect(t.starts.filter(n=>n.includes('alpha'))).toEqual([]);
+      expect(t.branches[0].services.api.previewRecovery.phase).toBe('backoff');
+      if (problem!=='无响应') expect(t.starts).toHaveLength(3);
+    } finally {vi.restoreAllMocks();}
+  });
+  it('拒绝登记冲突基础设施、缺实例标签的应用和缺实际网络的依赖',async()=>{
+    const t=fixture(),db=t.legacy();
+    db.labels['cds.instance']='other';
+    delete t.apps[0].labels['cds.instance'];
+    await t.worker().tick();
+    expect(t.branches[0].services.api.containerId).toBeUndefined();
+    expect(t.branches[0].services.web.containerId).toBeUndefined();
+    delete db.labels['cds.instance']; db.networks={};
+    await t.worker().tick();
+    expect(t.branches[0].services.api.containerId).toBeUndefined();
+  });
   it('两个项目六个无 ID 既有应用，先恢复依赖，重复盘点不重复启动',async()=>{
     const t=fixture();
     try {
