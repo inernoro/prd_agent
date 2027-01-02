@@ -1,4 +1,19 @@
+---
+paths:
+  - "cds/src/services/engineering-planning*.ts"
+  - "cds/src/routes/engineering-planning.ts"
+  - "cds/src/shared/engineering-planning*.ts"
+  - "cds/web/src/pages/engineering-planning/**"
+  - "cds/web/src/pages/EngineeringPlanningPage.tsx"
+  - "cds/mcp/src/planning-bridge.mjs"
+  - ".claude/skills/cds/SKILL.md"
+  - ".claude/skills/cds/cli/cdscli.py"
+---
+
 # 关键决策静默沉淀规范（多智能体通用）
+
+**一句话**：对话中与人类拍板产品方向、视觉规范或长期取舍时，由智能体用日常中文静默写入 CDS 工程规划，不打断对话也不贴代码噪音。
+**什么时候撞上**：在对话中敲定重要取舍、设定阶段里程碑、整理历史设计稿记录，或扩展 CDS 工程规划 CLI / MCP 接入时。
 
 关键决策是**人与智能体在开发对话中自然拍板的结果**，而不是需要人类额外去面板里填表的负担。从本仓库（`AGENTS.md`）起，所有接入 CDS 工程规划的智能体（Claude Code、Codex、Antigravity、Cursor 等）遵循本规范。
 
@@ -20,7 +35,7 @@
 页面向产品、设计与工程团队公开回顾，因此**标题、摘要、原因、权衡、未采纳方案、原话摘录**必须使用日常中文，严禁贴入技术噪音：
 
 1. **禁止代码与语法**：不写代码块、函数调用、类型签名、CSS 选择器或 SQL/JSON 片段。
-2. **禁止路径与哈希**：不写源码文件路径（如 `cds/src/...`）、40 位或短 commit SHA、内部工单编号。
+2. **禁止路径与哈希**：不写源码文件路径、40 位或短 commit SHA、内部工单编号。
 3. **禁止程序标识符**：不用驼峰或下划线变量名替代业务概念（写成“历史整理标记”，不要写成 `captureOrigin`）。
 4. **工程线索折叠存放**：需要保留受影响模块、分支或链接时，统一放入 `--eng-scope`、`--branch`、`--url`（页面默认折叠在「工程依据」抽屉里）。
 
