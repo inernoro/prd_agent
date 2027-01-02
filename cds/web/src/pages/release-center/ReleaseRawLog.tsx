@@ -61,19 +61,19 @@ export function ReleaseRawLog({ title, subtitle, logs, complete = true, loading 
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent frame aria-describedby={undefined} onOpenAutoFocus={calmOpen} className={`${SHEET} cds-surface-raised cds-hairline outline-none max-w-5xl`} style={{ width: 'calc(100% - 1rem)', height: 'round(down, min(86dvh, 52rem), 1px)' }}>
-        <div className="flex shrink-0 flex-col gap-2 border-b border-[hsl(var(--hairline))] py-4 pl-5 pr-14" data-raw-ready={loading ? undefined : rows.length}>
+      <DialogContent frame aria-describedby={undefined} onOpenAutoFocus={calmOpen} className={`${SHEET} cds-surface-raised outline-none max-w-5xl`} style={{ width: 'calc(100% - 1rem)', height: 'round(down, min(86dvh, 52rem), 1px)' }}>
+        <div className="flex shrink-0 flex-col gap-2 pb-2 pl-5 pr-14 pt-5 max-sm:pl-4 max-sm:pt-3" data-raw-ready={loading ? undefined : rows.length}>
           <div className="min-w-0">
             <DialogTitle className="break-words text-lg font-semibold leading-6">{title}</DialogTitle>
-            <p className="mt-0.5 truncate text-[0.7188rem] text-muted-foreground">
+            <p className="mt-0.5 truncate text-xs text-muted-foreground">
               {subtitle ? `${subtitle} · ` : ''}原文 {rows.length} 行{redrawCount ? `，其中 ${redrawCount} 行是终端重画` : ''}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <div role="radiogroup" aria-label="筛选" className="flex gap-0.5 rounded-md border border-[hsl(var(--hairline))] p-0.5">
+            <div role="radiogroup" aria-label="筛选" className="flex gap-0.5 rounded-md bg-[hsl(var(--surface-sunken)/0.6)] p-0.5">
               {([['all', '全部'], ['key', '关键行'], ['error', '只看错误']] as Array<[Filter, string]>).map(([key, label]) => (
                 <button key={key} type="button" role="radio" data-filter={key} aria-checked={filter === key} onClick={() => setFilter(key)}
-                  className={`min-h-7 rounded-[0.3rem] px-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 ${filter === key ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:text-foreground'}`}>{label}</button>
+                  className={`rh-tab min-h-7 rounded-md px-3 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 ${filter === key ? 'bg-[hsl(var(--surface-raised))] text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>{label}</button>
               ))}
             </div>
             <label className="flex min-h-8 items-center gap-1.5 text-muted-foreground">
@@ -81,15 +81,15 @@ export function ReleaseRawLog({ title, subtitle, logs, complete = true, loading 
               显示重画行{redrawCount ? `（${redrawCount}）` : ''}
             </label>
             <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索原文" aria-label="搜索原文"
-              className="min-h-8 min-w-0 flex-1 basis-40 rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-sunken))] px-2.5 outline-none focus:border-[hsl(var(--hairline-strong))] max-sm:min-h-11 max-sm:text-[1.1765rem]" />
-            <button type="button" data-action="copy-raw" onClick={() => void copy()} disabled={visible.length === 0} className="min-h-8 rounded-md border border-[hsl(var(--hairline))] px-3 text-muted-foreground hover:text-foreground disabled:opacity-40">
+              className="min-h-8 min-w-0 flex-1 basis-40 rounded-md bg-[hsl(var(--surface-sunken))] px-2.5 outline-none focus-visible:ring-2 focus-visible:ring-primary/50" />
+            <button type="button" data-action="copy-raw" onClick={() => void copy()} disabled={visible.length === 0} className="min-h-8 rounded-md bg-[hsl(var(--surface-sunken)/0.6)] px-3 text-muted-foreground hover:text-foreground disabled:opacity-40">
               {copied || `复制 ${visible.length} 行`}
             </button>
           </div>
-          {!complete ? <p className="text-[0.6875rem] text-warn">这次发布的完整原文已过保留期，这里只剩当时留下的部分。</p> : null}
+          {!complete ? <p className="text-xs text-warn">这次发布的完整原文已过保留期，这里只剩当时留下的部分。</p> : null}
         </div>
         <DialogBody className="p-0">
-          <div className="px-4 py-2.5 cds-ident text-[0.7188rem] leading-[1.7]">
+          <div className="px-4 py-2.5 cds-ident text-xs leading-[1.7]">
             {loading ? <div role="status" aria-label="正在读取归档" className="space-y-2 py-1">{['w-3/5', 'w-4/5', 'w-2/5', 'w-3/4'].map((w) => <div key={w} className={`cds-loading-skeleton-line h-3 ${w}`} />)}</div>
               : visible.length === 0 ? <p className="text-muted-foreground">{rows.length ? '没有符合条件的行。' : '这次发布没有留下输出。'}</p>
               : visible.map((r) => (

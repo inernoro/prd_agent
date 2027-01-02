@@ -9,7 +9,7 @@
  * 点了发布不跳走：同一个框里一步一行地看进度（只往下加，不回滚），原始输出要看再点开。
  * 别的发布单正在发同一个环境要写清；选完环境焦点落到「发布到」上，回车就发；框的位置不随内容跳（桌面顶部固定、手机贴底）。
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { type CSSProperties, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, ArrowRight, Check, ChevronRight, CircleDot, FileText, GitCommitHorizontal, Rocket, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -18,7 +18,7 @@ import { apiRequest } from '@/lib/api';
 import { isReleaseFailed, isReleaseTerminal, type ReleaseLogEntry } from '@/pages/release-center/types';
 import { foldReleaseLogs, type FoldedStep } from '@/lib/releaseLogFold';
 import { DialogFoot, DialogHead, PADX, Pill, SHEET, TXT, calmOpen } from './dialogKit';
-import { activityLabel, actorName, failing, findVersion, latestReleasable, looseHit, newerBy, relTime, shortSha, stepTitle, versionName, type ComposerIntent, type CreatedOrder, type HubData, type HubEnvironment, type PreflightEnv } from './hubModel';
+import { errorText, activityLabel, actorName, failing, findVersion, latestReleasable, looseHit, newerBy, relTime, shortSha, stepTitle, versionName, type ComposerIntent, type CreatedOrder, type HubData, type HubEnvironment, type PreflightEnv } from './hubModel';
 
 interface RunState { status: string; startedAt?: string; finishedAt?: string; logs: ReleaseLogEntry[]; progress?: { steps: Array<{ id: string; title: string; state: string }> } }
 /** 关框时发布还没完：交给页面盯着，完了弹一条提示 */
@@ -62,7 +62,7 @@ function Notes({ tone, items, ...rest }: { tone: 'warn' | 'bad'; items: Array<{ 
     </ul>
   );
 }
-const TAP = 'max-sm:h-[3.25rem]';
+const TAP = '';
 
 export function QuickRelease({ data, intent, onClose, onMore, onOpenRun, onOpenOrder, onSubmitted, onAgain, onProject }: {
   data: HubData; intent: ComposerIntent; onClose: (watch?: QuickWatch) => void; onSubmitted?: () => void;
@@ -107,7 +107,7 @@ export function QuickRelease({ data, intent, onClose, onMore, onOpenRun, onOpenO
     let alive = true; setError('');
     void apiRequest<{ environments: PreflightEnv[] }>('/api/releases/orders/preflight', { method: 'POST', body: { projectId: data.project.id, commit, envIds: [envId], ...(intent.trigger === 'rollback' ? { rollback: true } : {}) } })
       .then((res) => { if (alive && res.environments[0]) setChecks({ key, env: res.environments[0] }); })
-      .catch((err) => { if (alive) setError(err instanceof Error ? err.message : String(err)); });
+      .catch((err) => { if (alive) setError(errorText(err)); });
     return () => { alive = false; };
   }, [key, commit, envId, orderId, data.project.id, intent.trigger]);
   const pf = checks?.key === key ? checks.env : null;
@@ -136,7 +136,7 @@ export function QuickRelease({ data, intent, onClose, onMore, onOpenRun, onOpenO
       setOrderId(res.order.id);
       /* 马上刷新，开始执行后（通常不到半秒）再刷一次，不等下一轮 2 秒的轮询：进度早一点出来 */
       onSubmitted?.();
-    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+    } catch (err) { setError(errorText(err)); }
     setSubmitting(false);
   };
 
@@ -159,7 +159,7 @@ export function QuickRelease({ data, intent, onClose, onMore, onOpenRun, onOpenO
     <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
       {/* 位置固定：桌面顶部对齐、手机贴底；内容变高只往下长，不上下跳。手机上右上角关闭放大到 3.25rem */}
       <DialogContent frame aria-describedby={undefined}
-        className={`${SHEET} cds-surface-raised cds-hairline max-w-[32rem] outline-none sm:!top-[10dvh] sm:!translate-y-0`}
+        className={`${SHEET} cds-surface-raised max-w-[32rem] outline-none md:!top-[10dvh] md:!translate-y-0`}
         style={{ width: 'calc(100% - 1rem)', maxHeight: '88dvh' }}
         /* 打开时焦点落在弹窗本身：不让某个控件一打开就亮橙色外圈（键盘按 Tab 进项目、环境…）；从格子进来的会在检查出来后跳到「发布到」 */
         onOpenAutoFocus={calmOpen}
@@ -174,17 +174,17 @@ export function QuickRelease({ data, intent, onClose, onMore, onOpenRun, onOpenO
         data-quick-release={orderId ? (item?.state ?? 'created') : 'setup'}>
         {!orderId ? (
           <>
-            <DialogHead title="发布" plain sub={
-              <label className={`-ml-1 inline-flex w-fit items-center gap-1 rounded-md px-1 max-sm:min-h-[3.25rem] text-muted-foreground hover:text-foreground ${TXT.meta}`}>
+            <DialogHead title="发布" sub={
+              <label className={`-ml-1 inline-flex w-fit items-center gap-1 rounded-md px-1 text-muted-foreground hover:text-foreground ${TXT.meta}`}>
                 <span className="sr-only">项目</span>
-                <select className="cursor-pointer bg-transparent max-sm:h-[3.25rem] outline-none focus-visible:underline" value={data.project.id} onChange={(e) => { if (e.target.value !== data.project.id) onProject(e.target.value); }} data-quick-project>
+                <select style={{ fieldSizing: 'content' } as CSSProperties} className="rh-touch-select cursor-pointer bg-transparent outline-none focus-visible:underline" value={data.project.id} onChange={(e) => { if (e.target.value !== data.project.id) onProject(e.target.value); }} data-quick-project>
                   {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
               </label>
             } />
             <DialogBody className={`flex flex-col gap-5 pb-5 pt-1 ${PADX}`}>
               <Field label="版本">
-                <div className="flex min-w-0 items-center gap-3 rounded-xl border border-[hsl(var(--hairline))] px-3.5 py-3" data-quick-version={shortSha(commit) || 'none'}>
+                <div className="flex min-w-0 items-center gap-3 rounded-xl bg-[hsl(var(--surface-sunken)/0.6)] px-3.5 py-3" data-quick-version={shortSha(commit) || 'none'}>
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[hsl(var(--surface-sunken))] text-muted-foreground" aria-hidden><GitCommitHorizontal className="h-[1.125rem] w-[1.125rem]" /></span>
                   <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <span className={`min-w-0 truncate ${TXT.strong}`}>{v?.subject || (commit ? `提交 ${shortSha(commit)}` : `${data.project.mainBranch} 上还没有能发的版本`)}</span>
@@ -198,11 +198,11 @@ export function QuickRelease({ data, intent, onClose, onMore, onOpenRun, onOpenO
                 </div>
               </Field>
               <EnvChoice data={data} main={main} fixed={fixedIds} recents={recents} value={envId} onChange={choose} />
-              <div className="flex flex-col gap-2.5 rounded-xl bg-[hsl(var(--surface-sunken))] px-3.5 py-3"
+              <div className="flex flex-col gap-2.5 rounded-xl bg-[hsl(var(--surface-sunken)/0.6)] px-3.5 py-3"
                 data-quick-check={!commit ? 'none' : !pf ? 'loading' : blocking.length ? 'blocked' : pf.skip ? 'same' : warns.length ? 'ready-warn' : 'ready'}>
                 {!commit ? <p className={TXT.body}>现在没有能发的版本。</p> : env.commit === commit ? <p className={TXT.body}>{env.name} 已经是这一版，不用发。</p> : (
                   <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                    <p className="flex min-w-0 items-baseline gap-2 font-mono text-[0.9375rem] max-sm:text-[1.1rem]">
+                    <p className="flex min-w-0 items-baseline gap-2 font-mono text-[0.9375rem]">
                       <span className="text-muted-foreground">{versionName(data, env.commit)}</span>
                       <ArrowRight className="h-3.5 w-3.5 shrink-0 self-center text-muted-foreground" aria-label="到" />
                       <span className="font-semibold">{vName}</span>
@@ -225,15 +225,15 @@ export function QuickRelease({ data, intent, onClose, onMore, onOpenRun, onOpenO
               {error ? <p role="alert" className={`text-bad ${TXT.meta}`}>{error}</p> : null}
             </DialogBody>
             <DialogFoot className="max-sm:flex-nowrap">
-              <Button variant="ghost" size="sm" className={`${TAP} max-sm:px-2 max-sm:text-[0.9375rem]`} onClick={() => onMore({ ...intent, envIds: intent.envIds ?? (envId !== main.id ? [envId] : undefined) })} data-action="more-options"><SlidersHorizontal />更多选项</Button>
-              <Button ref={submitRef} className={`${TAP} max-sm:flex-1 max-sm:rounded-xl max-sm:text-[1.1rem]`} onClick={() => void submit()} disabled={!canSubmit} data-action="quick-submit">
+              <Button variant="ghost" className={`${TAP} px-3 text-xs max-sm:px-2`} onClick={() => onMore({ ...intent, envIds: intent.envIds ?? (envId !== main.id ? [envId] : undefined) })} data-action="more-options"><SlidersHorizontal />更多选项</Button>
+              <Button ref={submitRef} className={`${TAP} max-sm:flex-1 max-sm:rounded-xl`} onClick={() => void submit()} disabled={!canSubmit} data-action="quick-submit">
                 {submitting ? <CircleDot className="animate-spin [animation-timing-function:steps(12,end)]" /> : <Rocket />}{busy ? '仍然发布到' : '发布到'} {env.name}
               </Button>
             </DialogFoot>
           </>
         ) : (
           <>
-            <DialogHead title={`${reverting ? '回到旧版：' : '发布到 '}${env.name}`} desc={[data.project.name, vName, v?.subject].filter(Boolean).join(' · ')} plain />
+            <DialogHead title={`${reverting ? '回到旧版：' : '发布到 '}${env.name}`} desc={[data.project.name, vName, v?.subject].filter(Boolean).join(' · ')} />
             <QuickProgress orderId={orderId} env={env} state={item?.state} runId={item?.runId} number={order?.number} problem={item?.error || order?.haltedReason} approvalId={item?.approval?.id} commitName={vName}
               fromName={from ? versionName(data, from) : undefined}
               onRetry={onAgain ? () => onAgain({ commit, envIds: [env.id], trigger: intent.trigger, source: intent.source }) : undefined}
@@ -377,7 +377,7 @@ function QuickProgress({ orderId, env, state, runId, number, problem, approvalId
             <span className="flex h-14 w-14 items-center justify-center rounded-full bg-ok/15 text-ok motion-safe:animate-[quick-pop_420ms_cubic-bezier(.2,.9,.3,1.3)]" aria-hidden>
               <Check className="h-7 w-7" strokeWidth={2.75} />
             </span>
-            <p ref={headRef} tabIndex={-1} aria-live="polite" className="text-xl font-semibold leading-7 outline-none max-sm:text-[1.375rem]">
+            <p ref={headRef} tabIndex={-1} aria-live="polite" className="text-xl font-semibold leading-7 outline-none">
               {env.name} 现在是 <span className="font-mono">{commitName}</span>
             </p>
             <p className={`text-muted-foreground ${TXT.meta}`} data-quick-time>
@@ -385,7 +385,7 @@ function QuickProgress({ orderId, env, state, runId, number, problem, approvalId
             </p>
             {onUndo ? (
               <p className={`mt-1 text-muted-foreground ${TXT.meta}`}>
-                出了问题？<button type="button" onClick={onUndo} className="rounded underline decoration-[hsl(var(--hairline-strong))] underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/60 max-sm:inline-flex max-sm:min-h-11 max-sm:items-center" data-action="quick-undo">回到 <span className="font-mono">{fromName}</span></button>
+                出了问题？<button type="button" onClick={onUndo} className="rounded underline decoration-[hsl(var(--hairline-strong))] underline-offset-4 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/60 max-sm:inline-flex max-sm:items-center" data-action="quick-undo">回到 <span className="font-mono">{fromName}</span></button>
               </p>
             ) : null}
           </div>
@@ -401,7 +401,7 @@ function QuickProgress({ orderId, env, state, runId, number, problem, approvalId
             </p>
           </div>
         ) : (
-          <div className="flex flex-col gap-2.5 rounded-xl bg-[hsl(var(--surface-sunken))] px-3.5 py-3">
+          <div className="flex flex-col gap-2.5 rounded-xl bg-[hsl(var(--surface-sunken)/0.6)] px-3.5 py-3">
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
               <p ref={headRef} tabIndex={-1} aria-live="polite" className={`flex min-w-0 items-center gap-2 outline-none ${TXT.strong}`}>
                 <CircleDot className="h-4 w-4 shrink-0 animate-spin text-warn [animation-timing-function:steps(12,end)]" /><span className="min-w-0">{head}</span>
@@ -416,8 +416,8 @@ function QuickProgress({ orderId, env, state, runId, number, problem, approvalId
         )}
         {/* 一步一段：左边一根竖线串起来，步骤名在上、这一步说了什么在下。发成了就收起来，失败和进行中摊开 */}
         {ok ? (
-          <details className="group rounded-xl border border-[hsl(var(--hairline))]" data-quick-steps="folded">
-            <summary className={`flex min-h-11 cursor-pointer list-none items-center gap-2 px-3.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 max-sm:min-h-[3.25rem] [&::-webkit-details-marker]:hidden ${TXT.meta}`}>
+          <details className="group rounded-xl bg-[hsl(var(--surface-sunken)/0.6)]" data-quick-steps="folded">
+            <summary className={`flex min-h-11 cursor-pointer list-none items-center gap-2 px-3.5 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 [&::-webkit-details-marker]:hidden ${TXT.meta}`}>
               <ChevronRight className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden />{lines.length} 步都完成了 · 看每一步
             </summary>
             <div className="px-3.5 pb-3.5 pt-1">{stepList}</div>
@@ -427,23 +427,23 @@ function QuickProgress({ orderId, env, state, runId, number, problem, approvalId
           <p className={`text-muted-foreground ${TXT.meta}`}>不能批准自己发起的发布。<Link className="text-primary underline" to={`/release-center/approval/${encodeURIComponent(approvalId)}`} data-action="quick-approval">打开审批页</Link>，把链接发给另一位成员；批了会自动开始，这个框可以先关。</p>
         ) : null}
         {after ? (
-          <div role="alert" className="flex flex-col items-start gap-2 rounded-xl border border-l-4 border-[hsl(var(--hairline))] border-l-warn px-3.5 py-3" data-quick-after={after.orderId}>
+          <div role="alert" className="flex flex-col items-start gap-2 rounded-xl bg-warn-soft px-3.5 py-3" data-quick-after={after.orderId}>
             <Pill tone="warn" icon={<AlertTriangle />}>线上可能被换掉</Pill>
             <p className={`leading-5 ${TXT.meta}`}>{after.text}</p>
-            <Button size="sm" variant="outline" className={TAP} onClick={() => onOpenOrder(after.orderId)} data-action="quick-open-rival">打开发布单 {after.number}</Button>
+            <Button size="sm" variant="soft" className={TAP} onClick={() => onOpenOrder(after.orderId)} data-action="quick-open-rival">打开发布单 {after.number}</Button>
           </div>
         ) : null}
       </DialogBody>
       {/* 底栏只有一个实心按钮：进行中是「收起」（描边），成了是「完成」，失败是「排查」 */}
       <DialogFoot className="max-sm:flex-col max-sm:items-stretch">
-        <span className="flex gap-1 max-sm:grid max-sm:grid-cols-2 max-sm:gap-2">
-          {runId && !bad ? <Button variant="ghost" size="sm" className={`${TAP} max-sm:text-[0.9375rem]`} onClick={() => onOpenRun(runId)} data-action="quick-full-log"><FileText />完整输出</Button> : null}
-          {bad ? <Button variant="ghost" size="sm" className={`${TAP} max-sm:text-[0.9375rem]`} onClick={onClose} data-action="quick-close">关闭</Button> : null}
-          <Button variant="ghost" size="sm" className={`${TAP} max-sm:text-[0.9375rem]`} onClick={() => onOpenOrder(orderId)}>发布单 {number ? <span className="font-mono">{number}</span> : null}</Button>
+        <span className="flex gap-1 max-sm:[&>button]:flex-1">
+          {runId && !bad ? <Button variant="ghost" size="sm" className={`${TAP}`} onClick={() => onOpenRun(runId)} data-action="quick-full-log"><FileText />完整输出</Button> : null}
+          {bad ? <Button variant="ghost" size="sm" className={`${TAP}`} onClick={onClose} data-action="quick-close">关闭</Button> : null}
+          <Button variant="ghost" size="sm" className={`${TAP}`} onClick={() => onOpenOrder(orderId)}>发布单 {number ? <span className="font-mono">{number}</span> : null}</Button>
         </span>
-        {bad && runId ? <Button className={`${TAP} max-sm:w-full max-sm:rounded-xl max-sm:text-[1.1rem]`} onClick={() => onOpenRun(runId)} data-action="quick-full-log"><FileText />排查</Button>
-          : bad && onRetry ? <Button className={`${TAP} max-sm:w-full max-sm:rounded-xl max-sm:text-[1.1rem]`} onClick={onRetry} data-action="quick-retry"><RotateCcw />再试一次</Button>
-          : <Button variant={ok ? 'default' : 'outline'} className={`${TAP} max-sm:w-full max-sm:rounded-xl max-sm:text-[1.1rem]`} onClick={onClose} data-action="quick-close">{ok || bad ? '完成' : '收起，后台继续发'}</Button>}
+        {bad && runId ? <Button className={`${TAP} max-sm:w-full max-sm:rounded-xl`} onClick={() => onOpenRun(runId)} data-action="quick-full-log"><FileText />排查</Button>
+          : bad && onRetry ? <Button className={`${TAP} max-sm:w-full max-sm:rounded-xl`} onClick={onRetry} data-action="quick-retry"><RotateCcw />再试一次</Button>
+          : <Button variant={ok ? 'default' : 'soft'} className={`${TAP} max-sm:w-full max-sm:rounded-xl`} onClick={onClose} data-action="quick-close">{ok || bad ? '完成' : '收起，后台继续发'}</Button>}
       </DialogFoot>
     </>
   );
@@ -498,19 +498,19 @@ function EnvChoice({ data, main, fixed, recents, value, onChange }: { data: HubD
 
   return (
     <Field label="发到" id="quick-env-label" aside={open ? (
-      <button type="button" className={`-mr-1 inline-flex min-h-6 items-center rounded-md px-1 text-muted-foreground hover:text-foreground ${TXT.meta} max-sm:min-h-[3.25rem]`} onClick={() => { setOpen(false); setQ(''); back(); }}>收起</button>
+      <button type="button" className={`rh-link -mr-1 inline-flex min-h-6 items-center rounded-md px-1 text-muted-foreground hover:text-foreground ${TXT.meta}`} onClick={() => { setOpen(false); setQ(''); back(); }}>收起</button>
     ) : (
-      <button ref={more} type="button" className={`-mr-1 inline-flex min-h-6 items-center gap-0.5 rounded-md px-1 text-primary hover:underline ${TXT.meta} max-sm:min-h-[3.25rem]`} aria-haspopup="listbox" onClick={() => setOpen(true)} data-action="quick-all-envs">
+      <button ref={more} type="button" className={`rh-link -mr-1 inline-flex min-h-6 items-center gap-0.5 rounded-md px-1 text-primary hover:underline ${TXT.meta}`} aria-haspopup="listbox" onClick={() => setOpen(true)} data-action="quick-all-envs">
         全部 {data.environments.length} 个环境<ChevronRight className="h-3.5 w-3.5" aria-hidden />
       </button>
     )}>
       {!open ? (
-        <div role="radiogroup" aria-labelledby="quick-env-label" className="flex flex-col divide-y divide-[hsl(var(--hairline))] overflow-hidden rounded-xl border border-[hsl(var(--hairline))]" data-quick-env={value}>
+        <div role="radiogroup" aria-labelledby="quick-env-label" className="flex flex-col gap-0.5 overflow-hidden rounded-xl bg-[hsl(var(--surface-sunken)/0.6)]" data-quick-env={value} data-mobile-sheet-list>
           {rows.map((e, i) => {
             const on = e.id === value; const st = envState(e);
             return (
               <button key={e.id} type="button" role="radio" aria-checked={on} tabIndex={on ? 0 : -1} onClick={() => onChange(e.id)} onKeyDown={(ev) => onKey(ev, i)} data-env-chip={e.id}
-                className={`flex min-h-[3.25rem] w-full min-w-0 items-center gap-3 px-3.5 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 max-sm:min-h-[3.75rem] ${on ? 'bg-primary/[0.06]' : 'hover:bg-[hsl(var(--surface-sunken))]'}`}>
+                className={`flex min-h-[3.25rem] w-full min-w-0 items-center gap-3 px-3.5 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/60 ${on ? 'bg-primary/[0.06]' : 'hover:bg-[hsl(var(--surface-sunken))]'}`}>
                 <Radio on={on} />
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className={`truncate ${TXT.strong}`}>{label(e)}</span>
@@ -522,10 +522,10 @@ function EnvChoice({ data, main, fixed, recents, value, onChange }: { data: HubD
           })}
         </div>
       ) : (
-        <div className="flex flex-col overflow-hidden rounded-xl border border-[hsl(var(--hairline))]" data-env-picker="open">
-          <div className="relative border-b border-[hsl(var(--hairline))]">
+        <div className="flex flex-col overflow-hidden rounded-xl bg-[hsl(var(--surface-sunken)/0.6)]" data-env-picker="open">
+          <div className="relative">
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <input ref={input} type="search" enterKeyHint="go" className="h-11 w-full min-w-0 bg-transparent pl-10 pr-3 text-sm outline-none placeholder:text-muted-foreground max-sm:h-[3.25rem] max-sm:text-[1.1765rem]" placeholder="打字搜环境或客户名" value={q}
+            <input ref={input} type="search" enterKeyHint="go" className="h-11 w-full min-w-0 bg-transparent pl-10 pr-3 text-sm outline-none placeholder:text-muted-foreground" placeholder="打字搜环境或客户名" value={q}
               role="combobox" aria-expanded aria-controls="quick-env-list" aria-labelledby="quick-env-label" aria-activedescendant={shown[hi] ? `quick-env-${shown[hi].id}` : undefined} data-env-query
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
@@ -540,7 +540,7 @@ function EnvChoice({ data, main, fixed, recents, value, onChange }: { data: HubD
               const s2 = envState(e);
               return (
                 <li key={e.id} id={`quick-env-${e.id}`} role="option" aria-selected={e.id === value}>
-                  <button type="button" tabIndex={-1} className={`flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-1.5 text-left max-sm:min-h-[3.5rem] ${i === hi ? 'bg-[hsl(var(--surface-sunken))]' : ''}`}
+                  <button type="button" tabIndex={-1} className={`flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-2.5 py-1.5 text-left ${i === hi ? 'bg-[hsl(var(--surface-sunken))]' : ''}`}
                     onMouseEnter={() => setHi(i)} onClick={() => pick(e.id)} data-env-option={e.id}>
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className={`truncate ${TXT.body} font-medium`}>{label(e)}</span>

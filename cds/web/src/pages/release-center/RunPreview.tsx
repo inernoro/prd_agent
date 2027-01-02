@@ -17,6 +17,7 @@ import { ReleaseRawLog } from './ReleaseRawLog';
 import { Chip, runTone, statusLabel } from './shared';
 import { actorName, relTime as formatDateTime, spanMs, spanText, stepTitle } from '@/pages/release-hub/hubModel';
 import type { ReleaseCommitMeta, ReleaseLogEntry, ReleaseRun } from './types';
+import { briefError } from '@/pages/release-hub/hubModel';
 import { isReleaseFailed } from './types';
 
 /** 归档情况：原文还在不在、有多少行 */
@@ -58,10 +59,16 @@ export interface ReleaseTroubleshoot {
   onDiagnose?: () => void;
 }
 
-/** 从日志里挑出说明失败原因的行：拦住、失败、exit 非零、error 级别；去重后取最后几行 */
+/**
+ * 从日志里挑出说明失败原因的行。脚本失败时服务端会把整段标准输出拼在一条日志后面（--- stdout(tail) --- …），
+ * 那是原文，不是原因：先按行拆开、切掉拼接的部分。脚本自己写了「[拦住]」的就只列这些，没有才退回找报错行。
+ */
 export function failureLines(logs: ReleaseLogEntry[], max = 4): string[] {
-  const hits = logs.filter((l) => l.level === 'error' || /\[拦住\]|失败|exit=\d|error|fatal/i.test(l.message)).map((l) => l.message.trim());
-  return [...new Set(hits)].filter((m) => !/^---|truncated/.test(m)).slice(-max);
+  const all = logs.flatMap((l) => l.message.split('\n').map((text) => ({ text: text.trim(), error: l.level === 'error' })));
+  const blocked = [...new Set(all.filter((l) => l.text.startsWith('[拦住]')).map((l) => l.text))];
+  if (blocked.length) return blocked.slice(0, max);
+  const hits = all.filter((l) => l.error || /失败|exit=\d|error|fatal/i.test(l.text)).map((l) => briefError(l.text));
+  return [...new Set(hits)].filter((m) => m && !/^[-{[]|truncated/.test(m)).slice(-max);
 }
 
 export function RunPreview({ run, targetName, live, canRollback, canRetry = true, commitMeta, busy, troubleshoot, onRetry, onRollback, onClose }: {
@@ -137,35 +144,35 @@ export function RunPreview({ run, targetName, live, canRollback, canRetry = true
   return (
     <>
       <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-        <DialogContent frame aria-describedby={undefined} onOpenAutoFocus={calmOpen} className={`${SHEET} cds-surface-raised cds-hairline outline-none max-w-4xl`} style={{ width: 'calc(100% - 1rem)', height: 'round(down, min(88dvh, 54rem), 1px)' }}>
-          <div className="flex shrink-0 flex-col gap-1.5 border-b border-[hsl(var(--hairline))] py-4 pl-5 pr-14 max-sm:pl-4 max-sm:pr-16" data-run-preview={run.releaseId}>
+        <DialogContent frame aria-describedby={undefined} onOpenAutoFocus={calmOpen} className={`${SHEET} cds-surface-raised outline-none max-w-4xl`} style={{ width: 'calc(100% - 1rem)', height: 'round(down, min(88dvh, 54rem), 1px)' }}>
+          <div className="flex shrink-0 flex-col gap-1 pb-2 pl-5 pr-14 pt-5 max-sm:pl-4 max-sm:pt-3" data-run-preview={run.releaseId}>
             <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <Chip tone={failed ? 'bad' : live ? 'live' : runTone(run.status)}>{failed ? '失败' : live ? '线上' : statusLabel(run.status)}</Chip>
+              <Chip tone={failed ? 'bad' : live ? 'ok' : runTone(run.status)}>{failed ? '失败' : live ? '线上' : statusLabel(run.status)}</Chip>
               <DialogTitle className="min-w-0 break-words text-lg font-semibold leading-6">{headline}</DialogTitle>
             </div>
             <p className="min-w-0 break-words text-xs text-muted-foreground">
               <span className="cds-ident text-foreground/85">{run.commitSha.slice(0, 7)}</span>
               {commitMeta?.subject || run.subject ? ` ${commitMeta?.subject || run.subject}` : ''}
             </p>
-            <p className="cds-ident text-[0.6875rem] text-muted-foreground">
+            <p className="cds-ident text-xs text-muted-foreground">
               {targetName} · {runActor(run)} · {formatDateTime(run.startedAt)}{duration ? ` · 用时 ${duration}` : ''}
             </p>
           </div>
           <DialogBody className="flex min-h-0 scroll-py-3 flex-col gap-3 px-4 py-4 sm:px-5">
             {!complete ? (
-              <p className="shrink-0 rounded-md border border-warn/30 bg-warn-soft px-3 py-2 text-xs text-warn">
+              <p className="shrink-0 rounded-md bg-warn-soft px-3 py-2 text-xs text-warn">
                 这次发布的完整原文已过保留期，下面只有当时留下的 {logs.length} 行。
               </p>
             ) : null}
             {failed ? (
-              <section className="shrink-0 rounded-lg border border-l-4 border-[hsl(var(--hairline))] border-l-bad bg-[hsl(var(--surface-raised))] p-3 text-xs" aria-label="排查" data-troubleshoot={run.releaseId}>
-                <dl className="grid gap-x-3 gap-y-1.5 sm:grid-cols-[5rem_minmax(0,1fr)] [&_dt]:text-muted-foreground">
+              <section className="shrink-0 rounded-lg bg-bad-soft p-3 text-xs" aria-label="排查" data-troubleshoot={run.releaseId}>
+                <dl className="grid gap-x-3 gap-y-1.5 grid-cols-[4rem_minmax(0,1fr)] [&_dt]:text-muted-foreground">
                   <dt>失败在</dt>
                   <dd className="min-w-0 font-medium text-bad">{failedStep ? `第 ${steps.indexOf(failedStep) + 1} 步 · ${failedStep.label}` : '执行中断'}</dd>
                   <dt>为什么</dt>
                   <dd className="min-w-0">
                     {troubleshoot?.reason ? <p className="break-words">{troubleshoot.reason}</p> : null}
-                    {why.length ? <ul className="mt-0.5 flex flex-col gap-0.5">{why.map((l) => <li key={l} className="cds-ident break-all text-[0.6875rem] text-muted-foreground">{l}</li>)}</ul>
+                    {why.length ? <ul className="mt-0.5 flex flex-col gap-0.5">{why.map((l) => <li key={l} className="cds-ident break-all text-xs text-muted-foreground">{l}</li>)}</ul>
                       : troubleshoot?.reason ? null : <p className="text-muted-foreground">{loading ? '正在读输出…' : '输出里没有找到明确的报错行，看下方执行过程或原文。'}</p>}
                   </dd>
                   <dt>影响</dt>
@@ -173,18 +180,18 @@ export function RunPreview({ run, targetName, live, canRollback, canRetry = true
                   {troubleshoot?.fix ? <><dt>怎么办</dt><dd className="min-w-0 break-words">{troubleshoot.fix}</dd></> : null}
                 </dl>
                 <div className="mt-2.5 flex flex-wrap gap-1.5 [&_button:focus-visible]:ring-inset [&_button:focus-visible]:ring-offset-0">
-                  <Button size="sm" variant="outline" className="max-sm:h-11" onClick={() => void copyHandoff()} data-action="handoff-agent"><Bot />交给智能体</Button>
-                  {troubleshoot?.onDiagnose ? <Button size="sm" variant="outline" className="max-sm:h-11" onClick={troubleshoot.onDiagnose} data-action="open-diagnosis"><Stethoscope />看诊断</Button> : null}
-                  <Button size="sm" variant="outline" className="max-sm:h-11" onClick={onRetry} disabled={busy || !canRetry}><RotateCcw />处理完重发</Button>
+                  <Button size="sm" variant="soft" onClick={() => void copyHandoff()} data-action="handoff-agent"><Bot />交给智能体</Button>
+                  {troubleshoot?.onDiagnose ? <Button size="sm" variant="soft" onClick={troubleshoot.onDiagnose} data-action="open-diagnosis"><Stethoscope />看诊断</Button> : null}
+                  <Button size="sm" variant="soft" onClick={onRetry} disabled={busy || !canRetry}><RotateCcw />处理完重发</Button>
                 </div>
                 {handoff ? (
-                  <label className="mt-2.5 flex flex-col gap-1 text-[0.6875rem] text-muted-foreground">浏览器不让复制，长按选中下面的文字：
-                    <textarea readOnly value={handoff} rows={6} className="cds-ident rounded-md border border-input bg-background p-2 text-[0.6875rem] text-foreground" onFocus={(e) => e.currentTarget.select()} />
+                  <label className="mt-2.5 flex flex-col gap-1 text-xs text-muted-foreground">浏览器不让复制，长按选中下面的文字：
+                    <textarea readOnly value={handoff} rows={6} className="cds-ident rounded-md cds-bl-fill p-2 text-xs text-foreground" onFocus={(e) => e.currentTarget.select()} />
                   </label>
                 ) : null}
               </section>
             ) : null}
-            {progress.degraded ? <p className="shrink-0 text-[0.6875rem] text-muted-foreground">存量记录没有步骤数据，步骤按日志大致还原。</p> : null}
+            {progress.degraded ? <p className="shrink-0 text-xs text-muted-foreground">存量记录没有步骤数据，步骤按日志大致还原。</p> : null}
             {/* 手机上排查卡片很高：执行过程给一个固定高度、整页往下滚，不被挤成一条缝 */}
             <div className="flex min-h-0 flex-1 flex-col max-sm:h-[28rem] max-sm:flex-none">
             <ReleaseLogPanel
@@ -198,18 +205,20 @@ export function RunPreview({ run, targetName, live, canRollback, canRetry = true
               truncatedBefore={complete ? undefined : firstSeq}
               emptyText={loading ? '正在读取归档…' : '这次发布没有留下输出。'}
               compact
+              noKeyLines={why.length > 0}
             />
             </div>
           </DialogBody>
-          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[hsl(var(--hairline))] px-5 py-3 max-sm:px-4 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 px-5 py-3 max-sm:px-4 max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             <span className="flex flex-wrap items-center gap-2">
               <Button variant="ghost" size="sm" onClick={() => void copyLink()}><Copy />复制链接</Button>
               <Button variant="ghost" size="sm" onClick={() => setRaw(true)} disabled={logs.length === 0}><ExternalLink />原文</Button>
               {toast ? <span role="status" className="text-xs text-muted-foreground">{toast}</span> : null}
             </span>
             <span className="flex flex-wrap items-center gap-2">
-              <Button variant="outline" size="sm" onClick={onRetry} disabled={busy || !canRetry} title={canRetry ? undefined : '这个环境已经停用或归档'}><RotateCcw />重发这一版</Button>
-              {done && canRollback && !live ? <Button variant="outline" size="sm" onClick={onRollback} disabled={busy}>回到这版</Button> : null}
+              {/* 失败的那次，上面排查里已经有「处理完重发」，这里不再放第二个 */}
+              {failed ? null : <Button variant="soft" size="sm" onClick={onRetry} disabled={busy || !canRetry} title={canRetry ? undefined : '这个环境已经停用或归档'}><RotateCcw />重发这一版</Button>}
+              {done && canRollback && !live ? <Button variant="soft" size="sm" onClick={onRollback} disabled={busy}>回到这版</Button> : null}
             </span>
           </div>
         </DialogContent>
