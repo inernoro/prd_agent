@@ -9,6 +9,7 @@ import {ProfileStorageProvisionService,profileStorageBranchIdentity} from '../se
 import { StorageProvisionService,storageProvisionDigest } from '../services/storage-provision.js';
 import {infraStoragePlan,stableStorageVolumeName} from '../services/deployment-storage-plan.js';
 import { UnsafeDeploymentStorageError } from '../services/deployment-storage-plan.js';
+import { activeImports, migratedProfile } from '../services/legacy-data.js';
 import { assertProfileStorageBoundary, profileStoragePreflightFailure } from '../services/deployment-storage-boundary.js';
 import { DOCKER_LOG_LIMIT_FLAGS } from '../services/docker-log-policy.js';
 import { normalizeRestrictedIpv4Allowlist } from '../services/restricted-ipv4-allowlist.js';
@@ -3404,7 +3405,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const profiles = input.profiles.filter(profile => !profileId || profile.id === profileId)
       .map(profile => resolveEffectiveProfile(profile, deploymentInputBranch(input, entry)));
     // Covers persisted waiters accepted by older versions as well as one-shot requests.
-    const storageFailure = profileStoragePreflightFailure(profiles, entry.worktreePath);
+    const storageFailure = profileStoragePreflightFailure(profiles.map(p => migratedProfile(p, entry, config.storageInstanceId)), entry.worktreePath);
     if (storageFailure) throw new StoragePreflightDenied(storageFailure);
     const target = input.artifactAdmission!.targetCommitSha;
     const projectId = entry.projectId || 'default', branchName = entry.branch;
@@ -3746,7 +3747,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
     // Reject before creating a waiter or pulling any image, including mixed source/image graphs.
     // Replays with a ready admission retain their existing operation and terminal-run handling.
     let denied = requiredArtifacts.length && !deploymentInput?.artifactAdmission
-      ? profileStoragePreflightFailure(artifactProfiles, entry.worktreePath) : undefined;
+      ? profileStoragePreflightFailure(artifactProfiles.map(p => migratedProfile(p, entry, config.storageInstanceId)), entry.worktreePath) : undefined;
     let preflight: ArtifactVerificationAttempt | undefined;
     let preflightStartedAt: number | undefined;
     if (!denied && deploymentInput && requiredArtifacts.length && !deploymentInput.artifactAdmission) {
@@ -4516,7 +4517,8 @@ export function createBranchRouter(deps: RouterDeps): Router {
     const snapshot = stateService.getState();
     const ownsTarget = (target: { projectId: string; branchId: string }) =>
       target.projectId === projectId && target.branchId === entry.id;
-    return Object.values(snapshot.profileStorageBindings || {}).some(row => ownsTarget(row.target))
+    return activeImports(config.storageInstanceId).some(({owner}) => owner.projectId === projectId && (!owner.branchId || owner.branchId === entry.id))
+      || Object.values(snapshot.profileStorageBindings || {}).some(row => ownsTarget(row.target))
       || Object.values(snapshot.profileStoragePublications || {}).some(row => ownsTarget(row.binding.target))
       || Object.values(snapshot.storageBirths || {}).some(row => row.binding.scope === 'branch-private'
         && row.binding.projectId === projectId && row.binding.branchId === entry.id);
@@ -14513,7 +14515,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
         assertCurrent('manual migration after run');
         return result;
       };
-      assertProfileStorageBoundary(profile, entry.worktreePath);
+      assertProfileStorageBoundary(migratedProfile(profile, entry, config.storageInstanceId), entry.worktreePath);
       const result = deploymentNeedsSourceCheckout([profile])
         ? await worktreePathActivity.withClaim([entry.worktreePath, WorktreeService.deploymentSourceRootFor(entry.worktreePath)], async () => {
           assertCurrent('manual migration before local HEAD');
@@ -15409,7 +15411,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       const deploymentRepoRoot = stateService.getProjectSourceRoot(entry.projectId || 'default', config.repoRoot) ?? entry.worktreePath;
       // Reject known-invalid declarations before any full source snapshot is allocated.
       // Runtime preflight still revalidates native identity and current references.
-      for (const profile of profiles) assertProfileStorageBoundary(resolveEffectiveProfile(profile, inputBranch()), entry.worktreePath);
+      for (const profile of profiles) assertProfileStorageBoundary(migratedProfile(resolveEffectiveProfile(profile, inputBranch()), entry, config.storageInstanceId), entry.worktreePath);
       const pullResult = selectedDeploymentVersion
         ? { head: selectedDeploymentVersion.commitSha, skipped: true, reason: 'deployment-version' }
         : isSyntheticCdsManagedRuntimeBranch(entry, deployProject)
@@ -16905,7 +16907,7 @@ export function createBranchRouter(deps: RouterDeps): Router {
       logEvent({ step: 'pull', status: 'running', title: '正在拉取最新代码...', timestamp: new Date().toISOString() });
       const deployProject = entry.projectId ? stateService.getProject(entry.projectId) : undefined;
       const deploymentRepoRoot = stateService.getProjectSourceRoot(entry.projectId || 'default', config.repoRoot) ?? entry.worktreePath;
-      assertProfileStorageBoundary(resolveEffectiveProfile(profile, inputBranch()), entry.worktreePath);
+      assertProfileStorageBoundary(migratedProfile(resolveEffectiveProfile(profile, inputBranch()), entry, config.storageInstanceId), entry.worktreePath);
       const pullResult = isSyntheticCdsManagedRuntimeBranch(entry, deployProject)
         ? { head: entry.githubCommitSha || 'cds-managed-runtime', skipped: true, reason: 'synthetic-cds-managed-runtime' }
         : await prepareDeployRuntimeSource(entry, [resolveEffectiveProfile(profile, inputBranch())],
@@ -24862,7 +24864,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         );
         const importCreationProfiles = mergeBranchProfiles(stateService.getBuildProfilesForProject(owner.id),entry)
           .map(profile=>resolveEffectiveProfile(profile,entry!));
-        for (const profile of importCreationProfiles) assertProfileStorageBoundary(profile, entry.worktreePath);
+        for (const profile of importCreationProfiles) assertProfileStorageBoundary(migratedProfile(profile, entry, config.storageInstanceId), entry.worktreePath);
         const needsSource = deploymentNeedsSourceCheckout(importCreationProfiles);
         if (needsSource) {
           await worktreePathActivity.withClaim([worktreePath,WorktreeService.deploymentSourceRootFor(worktreePath)],async()=>{
@@ -24895,7 +24897,7 @@ python3 <项目技能目录>/cds/cli/cdscli.py connect --host https://<cds-host>
         entry,
       );
       const importEffective = profiles.map(profile => resolveEffectiveProfile(profile, entry!));
-      for (const profile of importEffective) assertProfileStorageBoundary(profile, entry.worktreePath);
+      for (const profile of importEffective) assertProfileStorageBoundary(migratedProfile(profile, entry, config.storageInstanceId), entry.worktreePath);
       const importNeedsSource = deploymentNeedsSourceCheckout(importEffective);
       const importTarget = await worktreeService.resolveDeploymentCommit(entry.branch,
         entry.worktreePath,undefined,config.repoRoot);

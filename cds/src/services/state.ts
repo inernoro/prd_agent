@@ -88,6 +88,7 @@ import { JsonStateBackingStore, MAX_STATE_BACKUPS as JSON_MAX_BACKUPS } from '..
 import { sealToken, unsealToken, isSealedSecret } from '../infra/secret-seal.js';
 import { pruneWebhookDeliveries, WEBHOOK_DELIVERY_GLOBAL_MAX } from './webhook-delivery-retention.js';
 import { sanitizeProfileOverride, resolveEffectiveProfile } from './container.js';
+import { activeImports, migratedProfile } from './legacy-data.js';
 import { normalizeCacheHostPath, resolveCacheBase } from './cache-paths.js';
 import { reportHasVideo, reportHasVideoAsync } from './report-video.js';
 import { createReportObjectStore, type ReportObjectStore } from './report-object-store.js';
@@ -1274,6 +1275,8 @@ if(this.profileStorageDrafts.size){
   assertFreshProfileStorageTarget(target: ProfileStorageTarget): void {
       const branch = this.getBranch(target.branchId);
       // First creation only. Existing, pending, failed or retained runtime identities are not "fresh".
+      if (activeImports(this.state.storageInstanceId).some(({owner:o}) => o.projectId === target.projectId
+        && o.serviceId === target.serviceId && (!o.branchId || o.branchId === target.branchId))) throw Error('storage_provision_unconfirmed');
       if (!branch || retiredExtraIds(branch).includes(target.serviceId) || branch.services[target.serviceId] || this.state.profileStorageBindings?.[profileStorageTargetKey(target)])
           throw new Error('storage_provision_unconfirmed');
   }
@@ -1769,6 +1772,19 @@ if(this.profileStorageDrafts.size){
     for (const branch of Object.values(this.state.branches || {})) for (const profile of this.getEffectiveProfilesForBranch(branch))
       for (const mount of profile.cacheMounts || []) if (mount.storage?.scope === 'branch-private' && mount.storage.branchId === branch.id)
         add({kind:'profile',projectId:branch.projectId || 'default',branchId:branch.id,serviceId:profile.id});
+    const imports = activeImports(this.state.storageInstanceId);
+    for (const {owner} of imports) {
+      for (const branch of branches) {
+        if (branch.projectId !== owner.projectId || (owner.branchId && owner.branchId !== branch.id)) continue;
+        const before = this.getBranch(branch.id);
+        if (!before) continue;
+        const original = this.getEffectiveProfilesForBranch(before).find(p => p.id === owner.serviceId);
+        if (!original) continue;
+        const effective = resolveEffectiveProfile(original,before);
+        if (migratedProfile(effective,before,this.state.storageInstanceId) !== effective)
+          add({kind:'profile',projectId:owner.projectId,branchId:branch.id,serviceId:owner.serviceId});
+      }
+    }
     const candidates = new Map(branches.map(b => [b.id,b]));
     for (const t of targets.values()) {
       const candidate = candidates.get(t.branchId); if (!candidate) continue;
@@ -1806,7 +1822,7 @@ if(this.profileStorageDrafts.size){
       }
       const mounts=row?.mounts || effective.cacheMounts || [];
       const instanceId=mounts.find(m=>m.storage)?.storage?.instanceId || this.state.storageInstanceId;
-      try { withWritableSourceLayer(withRuntimeTmpfs(profileStoragePlan(candidate,{...effective,cacheMounts:mounts},{storageInstanceId:instanceId}))); }
+      try { withWritableSourceLayer(withRuntimeTmpfs(profileStoragePlan(candidate,migratedProfile({...effective,cacheMounts:mounts},candidate,instanceId),{storageInstanceId:instanceId}))); }
       catch { throw new Error('storage_retained_profile_mutation_refused: 挂载目标与候选工作区不兼容'); }
     }
   }
@@ -2014,7 +2030,8 @@ if(this.profileStorageDrafts.size){
       ...Object.values(branch.profileOverrides || {}),
       ...(branch.extraProfiles || []),
     ];
-    const retained = Object.values(this.state.storageBirths || {}).some(row => ownsBinding(row.binding))
+    const retained = activeImports(this.state.storageInstanceId).some(({owner}) => owner.projectId === projectId && owner.branchId === id)
+      || Object.values(this.state.storageBirths || {}).some(row => ownsBinding(row.binding))
       || [...this.profileStorageDrafts.values()].some(row => ownsTarget(row.target))
       || Object.values(this.state.profileStoragePublications || {}).some(row => ownsTarget(row.binding.target))
       || Object.values(this.state.profileStorageBindings || {}).some(row => ownsTarget(row.target))
@@ -5424,7 +5441,8 @@ if(this.profileStorageDrafts.size){
 
   assertProjectStorageRemovalAllowed(projectId: string): void {
     const hasStorage = (p: Partial<BuildProfile>) => p.cacheMounts?.some(m=>m.storage !== undefined);
-    const retained = this.state.infraServices.some(s=>(s.projectId || 'default')===projectId && s.volumes?.some(v=>v.storage !== undefined))
+    const retained = activeImports(this.state.storageInstanceId).some(({owner}) => owner.projectId === projectId)
+      || this.state.infraServices.some(s=>(s.projectId || 'default')===projectId && s.volumes?.some(v=>v.storage !== undefined))
       || this.state.buildProfiles?.some(p=>(p.projectId || 'default')===projectId && hasStorage(p))
       || Object.values(this.state.branches || {}).some(b=>(b.projectId || 'default')===projectId
         && [...Object.values(b.profileOverrides || {}),...(b.extraProfiles || [])].some(p=>hasStorage(p as Partial<BuildProfile>)))
@@ -6925,6 +6943,7 @@ if(this.profileStorageDrafts.size){
         || !same(this.state.customEnv?.[GLOBAL_ENV_SCOPE],target.payload.customEnv?.[GLOBAL_ENV_SCOPE])) refuse();
     }
     const profileProjects = new Set<string>([
+      ...activeImports(this.state.storageInstanceId).filter(({owner})=>!target.projectId || target.projectId===owner.projectId).map(({owner})=>owner.projectId),
       ...this.state.buildProfiles.filter(profile=>profile.cacheMounts?.some(mount=>mount.storage !== undefined)).map(profile=>profile.projectId || 'default'),
       ...Object.values(this.state.branches).filter(branch=>[
         ...Object.values(branch.profileOverrides || {}),...(branch.extraProfiles || []),

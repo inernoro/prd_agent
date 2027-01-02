@@ -8,6 +8,8 @@ export type ObservedContainer = {
 };
 export interface HealingPorts {
   eligible: () => boolean;
+  /** Only supplied for a previously observed, healthy, local main runtime. */
+  bootExit?: (found: ObservedContainer) => boolean;
   acquire: () => BranchOperationLease | null;
   release: (lease: BranchOperationLease, status: 'completed' | 'failed' | 'cancelled') => void;
   persist: (check: () => void) => Promise<void>;
@@ -125,13 +127,18 @@ export function intentionalStop(branch: BranchEntry): boolean {
 export async function healPreviewService(branch: BranchEntry, svc: ServiceState, found: ObservedContainer, io: HealingPorts) {
   const now = io.now || Date.now;
   if (!['running', 'error'].includes(branch.status) && !(branch.status === 'starting' && svc.previewRecovery?.phase === 'starting')) return;
-  if (branch.replicaSets?.[svc.profileId] || !sameContainer(svc, found) || intentionalStop(branch) || !io.eligible()) return;
+  const reboot = !!io.bootExit?.(found) || (!!io.bootExit && found.running
+    && svc.previewRecovery?.containerId === found.containerId && svc.previewRecovery?.phase !== 'observing');
+  const stopped = () => branch.status === 'idle' || branch.status === 'stopping'
+    || branch.archive || branch.deleting || (!reboot && intentionalStop(branch));
+  const acceptedExit = (row: ObservedContainer) => reboot ? io.bootExit?.(row) : safeExit(row);
+  if (branch.replicaSets?.[svc.profileId] || !sameContainer(svc, found) || stopped() || !io.eligible()) return;
   const id = found.containerId!;
   const previous = svc.previewRecovery?.containerId === id ? svc.previewRecovery : undefined;
   if ((previous?.phase === 'failed' && !found.running) || (found.running && (!previous || previous.phase === 'observing'))) return;
-  if (!found.running && !safeExit(found)) return;
+  if (!found.running && !acceptedExit(found)) return;
   if (previous && previous.nextAt > now() && !(found.running && previous.phase === 'starting')) return;
-  if (svc.status !== 'running' && !(svc.status === 'error' && (previous || branch.lastStopSource === 'crash'))
+  if (svc.status !== 'running' && !(svc.status === 'error' && (previous || branch.lastStopSource === 'crash' || reboot))
     && !(svc.status === 'restarting' && previous?.phase === 'starting')) return;
   const lease = io.acquire();
   if (!lease) return;
@@ -142,7 +149,7 @@ export async function healPreviewService(branch: BranchEntry, svc: ServiceState,
   let result: 'completed' | 'failed' | 'cancelled' = 'cancelled';
   function guard() {
     lease!.assertCurrent('preview recovery ownership');
-    if (!io.eligible() || branch.replicaSets?.[svc.profileId] || intentionalStop(branch) || branch.services[svc.profileId] !== svc
+    if (!io.eligible() || branch.replicaSets?.[svc.profileId] || stopped() || branch.services[svc.profileId] !== svc
       || branch.lastDeploymentRunId !== generation || branch.lastStoppedAt !== lastStop
       || svc.previewRecovery !== expected || svc.status !== expectedStatus || !sameContainer(svc, found)) {
       throw new Error('预览恢复目标已变化');
@@ -166,7 +173,7 @@ export async function healPreviewService(branch: BranchEntry, svc: ServiceState,
     const actual = await io.inspect(id);
     guard();
     if (!actual || !sameContainer(svc, actual) || (!actual.running
-      && (!safeExit(actual) || actual.finishedAt !== found.finishedAt || found.running))) return;
+      && (!acceptedExit(actual) || actual.finishedAt !== found.finishedAt || found.running))) return;
     // The prior owner may have successfully started the container, then lost
     // its response. Check readiness without issuing another start in that case.
     // A slow service can become ready after the active retry budget runs out.
@@ -191,7 +198,7 @@ export async function healPreviewService(branch: BranchEntry, svc: ServiceState,
       return;
     }
     if (!actual.running || !previous || previous.phase !== 'starting') attempts++;
-    if (!actual.running && initial === 'running' && (!previous || previous.phase === 'observing')) {
+    if (!reboot && !actual.running && initial === 'running' && (!previous || previous.phase === 'observing')) {
       io.missedCrash?.();
       lastStop = branch.lastStoppedAt;
     }
@@ -203,7 +210,7 @@ export async function healPreviewService(branch: BranchEntry, svc: ServiceState,
         guard();
         if (!fresh || !sameContainer(svc, fresh)) throw new Error('容器已变化');
         if (!fresh.running) {
-          if (!safeExit(fresh) || fresh.finishedAt !== actual.finishedAt) throw new Error('退出时间已变化');
+          if (!acceptedExit(fresh) || fresh.finishedAt !== actual.finishedAt) throw new Error('退出时间已变化');
           await io.start(id, guard);
         }
       }

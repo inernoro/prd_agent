@@ -21,6 +21,8 @@ export function reconcileHostRebootBranch(
   bootedAtMs: number,
   projectPaused: boolean,
 ): boolean {
+  // Enrolled services have individual recovery budgets. Do not convert them to cold previews.
+  if (branch.branch === 'main' && branch.mainBootProofs) return false;
   if (projectPaused || branch.executorId || branch.deleting || hasBranchDeleteIntentReason(branch)) return false;
   if (branch.status !== 'running' && branch.status !== 'error') return false;
   if (branch.ciImageStatus === 'failed' || branch.ciImageStatus === 'waiting') return false;

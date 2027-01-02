@@ -1,3 +1,4 @@
+import { loadReceipt } from './legacy-data.js';
 import { authorizeRegistryImage, pullRegistryImage } from './registry-access.js';
 import type { RegistryCredentialStore } from './registry-credentials.js';
 import { createHash } from 'node:crypto';
@@ -46,6 +47,17 @@ export function storageOwnerLabels(s: StorageBinding): Record<string, string> {
     'cds.storage.key': s.mountKey, 'cds.storage.purpose': s.purpose };
 }
 
+// Project sharing is granted only by a matching, root-published import, never by profile input.
+function imported(m: PlannedMount, owner?: StoragePlanOwner) {
+  const s = m.storage;
+  if (!s || !/^import-[a-f0-9]{48}$/.test(s.mountKey)) return;
+  if (!owner?.branchId || s.purpose !== 'persistent' || m.readOnly || s.policy
+    || (s.scope === 'branch-private' && s.branchId !== owner.branchId)) fail('storage-owner-mismatch');
+  const row = loadReceipt(s, m.target);
+  if (!row || row.name !== m.source || s.mountKey !== 'import-' + row.birthNonce) fail('storage-birth-unconfirmed');
+  return row;
+}
+
 function seal(mounts: PlannedMount[], identity: {instanceId?: string; projectId: string; branchId?: string; serviceId: string}): DeploymentStoragePlan {
   const targets = new Set<string>();
   for (const m of mounts) {
@@ -59,8 +71,8 @@ function seal(mounts: PlannedMount[], identity: {instanceId?: string; projectId:
       assertStorageDeclaration(m, m.kind === 'volume' ? 'volume' : 'bind');
       const s = m.storage!;
       if (!identity.instanceId || s.instanceId !== identity.instanceId || s.projectId !== identity.projectId
-        || s.serviceId !== identity.serviceId || s.scope !== (identity.branchId ? 'branch-private' : 'project-shared')
-        || s.branchId !== identity.branchId) fail('storage-owner-mismatch');
+        || s.serviceId !== identity.serviceId || (!imported(m, identity) &&
+          (s.scope !== (identity.branchId ? 'branch-private' : 'project-shared') || s.branchId !== identity.branchId))) fail('storage-owner-mismatch');
       if (m.source !== stableStorageVolumeName(s)) fail('storage-name-mismatch');
       if (s.policy && (m.readOnly || m.target !== '/data/applogs/xxl-job')) fail('storage-policy-target');
     }
@@ -136,6 +148,13 @@ export type StorageBirthRequirements = Record<string, {birthNonce:string;daemonI
 export async function inspectStoragePlan(shell: IShellExecutor, plan: DeploymentStoragePlan, allowMissing = false, births: StorageBirthRequirements = {}): Promise<void> {
   renderStoragePlan(plan);
   const proof = structuredClone(births), volumes = plan.mounts.filter(m => m.kind === 'volume');
+  for (const mount of volumes) {
+    const row = imported(mount, plan.owner);
+    if (!row) continue;
+    if (proof[mount.source]) fail('storage-birth-unconfirmed');
+    const { birthNonce, daemonId, mountpoint, createdAt } = row;
+    proof[mount.source] = { birthNonce, daemonId, mountpoint, createdAt };
+  }
   if (Object.entries(proof).some(([name,row]) => !volumes.some(m => m.source === name) || !row || !/^[a-f0-9]{48}$/.test(row.birthNonce)
     || !row.daemonId || !row.mountpoint || !Number.isFinite(Date.parse(row.createdAt)))) fail('storage-birth-unconfirmed');
   const checkDaemon = async () => {
