@@ -1,0 +1,206 @@
+"""Regression tests for the actual full-release path, independent of Docker."""
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+
+ROOT = Path(__file__).resolve().parents[2]
+DEPLOY = (ROOT / "exec_dep.sh").read_text()
+SPEC = importlib.util.spec_from_file_location("handoff", ROOT / "scripts/lib/production-handoff.py")
+roll = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(roll)
+RELAY = "maprelay-0123456789abcdef"
+CONF = (ROOT / "deploy/nginx/conf.d/branches/_standalone.conf").read_text()
+
+
+def model():
+    return {
+        "services": {name: {"networks": {roll.NETWORK: {"aliases": [name]}}, "image": name,
+                            "depends_on": {"mongodb": {}}, "restart": "unless-stopped"}
+                     for name in (*roll.APPS, *roll.DATA, "gateway")},
+        "networks": {roll.NETWORK: {"external": True, "name": "live"}},
+        "volumes": {"store": {"name": "project_store"}},
+    }
+
+
+class ReleaseWiring(unittest.TestCase):
+    def test_only_compatible_immutable_images_can_start_before_cutover(self):
+        final = (ROOT / "prd-api/Dockerfile").read_text().split("FROM base AS final")[1]
+        self.assertIn('LABEL ' + roll.PROTOCOL + '="1"', final)
+        with TemporaryDirectory() as root, patch.object(roll, "check_infrastructure"), \
+                patch.object(roll, "command") as compose, patch.object(roll.json, "load", return_value=model()), \
+                patch.object(roll, "docker", side_effect=[""] + ["sha256:old"] * 6 + ["{}"]), \
+                patch.object(Path, "read_text", side_effect=['{"gateway":{"id":"gw"}}', "MemAvailable: 4000000"]):
+            with self.assertRaisesRegex(RuntimeError, "不支持并行发布"):
+                roll.start(SimpleNamespace(checkpoint=Path(root), gateway="gw", relay=RELAY))
+            compose.assert_not_called()
+
+    def test_live_release_warms_and_drains_before_replacing_only_applications(self):
+        live = DEPLOY[DEPLOY.index("\n  capture_production_runtime\n"):]
+        self.assertNotIn("compose_services_without_gateway", live)
+        steps = ["handoff start", "run_asset_storage_readiness", "route_to_relay",
+                 "compose_run up -d --force-recreate", "verify_runtime_images",
+                 "handoff ready", "run_asset_storage_readiness", "activate_pending_static_release",
+                 "refresh_gateway_after_compose", "run_public_surface_smoke", "release_completed=1"]
+        position = 0
+        for step in steps:
+            position = live.index(step, position) + len(step)
+        self.assertIn("--no-deps", live)
+        self.assertIn('release_services="' + ' '.join(roll.APPS) + '"', live)
+        self.assertLess(DEPLOY.index('route_to_relay restoring || return 1'),
+                        DEPLOY.index("production-runtime-rollback.py restore"))
+        self.assertIn('handoff ready "$rollback_runtime_identity"', DEPLOY)
+        self.assertIn('if [ "$relay_drained" = 1 ]; then\n      handoff cleanup', DEPLOY)
+
+    def test_pool_has_private_names_shared_volume_and_no_automatic_scheduling(self):
+        before = model()
+        before["services"]["api"]["volumes"] = [{"type": "volume", "source": "store"}]
+        new = roll.relay_model(before, RELAY)
+        self.assertEqual(new["volumes"], {"store": {"external": True, "name": "project_store"}})
+        self.assertEqual(set(new["services"]), {f"{RELAY}-{name}" for name in roll.APPS})
+        for key, service in new["services"].items():
+            self.assertEqual(key, service["container_name"])
+            self.assertEqual(service["networks"], {roll.NETWORK: None})
+            self.assertNotIn("depends_on", service)
+            self.assertEqual(service["restart"], "no")
+        env = new["services"][RELAY + "-api"]["environment"]
+        self.assertEqual(env["Deployment__SharedScheduledWorkEnabled"], "false")
+        self.assertEqual(env["Deployment__ReleaseRelay"], "true")
+        self.assertEqual(env["Deployment__ReleaseRelayId"], RELAY)
+        self.assertEqual(env["DesignRuntime__OpenDesign__BaseUrl"], f"http://{RELAY}-design-opendesign:8093")
+        for name in ["llmgw-serve", "llmgw-serve-b"]:
+            self.assertEqual(new["services"][f"{RELAY}-{name}"]["environment"]
+                             ["LlmGateway__Retention__WorkerEnabled"], "false")
+
+    def test_topology_changes_stop_before_start(self):
+        for mutate in (lambda m: m["services"].pop("redis"),
+                       lambda m: m["services"]["api"].update(ports=[8080]),
+                       lambda m: m["networks"][roll.NETWORK].update(external=False)):
+            data = model()
+            mutate(data)
+            with self.assertRaises(RuntimeError):
+                roll.relay_model(data, RELAY)
+        with self.assertRaises(RuntimeError):
+            roll.relay_config(CONF.replace("http://api:", "http://another:"), RELAY)
+
+    def test_all_public_upstreams_switch_together(self):
+        conf = roll.relay_config(CONF, RELAY)
+        for host in ("llmgw-serve", "llmgw-serve-b", "api", "llmgw", "llmgw-web"):
+            self.assertIn(f"{RELAY}-{host}:", conf)
+        self.assertNotRegex(conf, r"(?m)^\s*(?:server |proxy_pass http://)(?:api|llmgw[\w-]*):")
+        self.assertIn("proxy_pass http://llmgw_serving;", conf)
+        self.assertIn("root /usr/share/nginx/html/current;", conf)
+
+    def test_waits_for_last_worker_and_checks_version(self):
+        with patch.object(roll, "docker", return_value="branches/next.conf"), \
+                patch.object(roll, "workers", side_effect=[{1, 2}, {1, 2, 3}, {2, 3}, {3}]), \
+                patch.object(roll.time, "sleep") as sleep, \
+                patch.object(roll, "fetch", side_effect=['{"actualCommit":"a"}', "ok"]):
+            roll.rotate("gateway", "branches/next.conf", "a")
+            self.assertEqual(sleep.call_count, 2)
+
+    def test_failed_reload_or_busy_stream_never_permits_retirement(self):
+        with patch.object(roll, "docker", return_value="branches/next.conf") as docker, \
+                patch.object(roll, "workers", return_value={1}), \
+                patch.object(roll.time, "monotonic", side_effect=[0, roll.DRAIN_SECONDS + 1]):
+            with self.assertRaisesRegex(RuntimeError, "排空"):
+                roll.rotate("gateway", "branches/next.conf", "a")
+            self.assertFalse(any("stop" in call.args for call in docker.call_args_list))
+        with patch.object(roll, "docker", return_value="unrecognized"):
+            with self.assertRaises(RuntimeError):
+                roll.workers("gateway")
+
+    def test_undo_waits_for_relay_only_and_keeps_the_original_long_stream(self):
+        with TemporaryDirectory() as root, patch.object(roll, "docker", return_value="relay") as docker, \
+                patch.object(roll, "wait_turns"), \
+                patch.object(roll, "workers", side_effect=[{1}, {1, 2}, {1, 2}, {1, 3}]), \
+                patch.object(roll.time, "monotonic", side_effect=[0, roll.DRAIN_SECONDS + 1, 600]), \
+                patch.object(roll, "fetch", side_effect=['{"actualCommit":"old"}', "ok"]):
+            with self.assertRaisesRegex(RuntimeError, "排空"):
+                roll.rotate("gateway", "relay", "new", Path(root))
+            docker.return_value = "permanent"
+            roll.rotate("gateway", "permanent", "old", Path(root))
+            self.assertFalse((Path(root) / "draining.json").exists())
+            self.assertFalse(any("stop" in call.args for call in docker.call_args_list))
+
+    def test_detached_turns_block_retirement_even_after_workers_exit(self):
+        results = [SimpleNamespace(returncode=code, stdout=value)
+                   for code, value in [(0, "MAP_TURNS_DRAINED"), (0, ""), (42, ""), (1, "")]]
+        with TemporaryDirectory() as root, patch.object(roll.time, "monotonic", return_value=5), \
+                patch.object(roll.runpy, "run_path") as script:
+            (Path(root) / "containers.json").write_text(json.dumps({"mongodb": {"id": "data"}}))
+            mongo = Mock(side_effect=results)
+            script.return_value = {"run_mongosh": mongo, "resolve_connection": Mock(), "default_runner": Mock()}
+            roll.wait_turns(Path(root), 10, RELAY, True)
+            self.assertIn("DeploymentSlug:null", mongo.call_args.args[1][1])
+            self.assertIn('RunningTurnRelayId:{"$ne": "' + RELAY + '"}', mongo.call_args.args[1][1])
+            for _ in range(3):
+                with self.assertRaisesRegex(RuntimeError, "对话"):
+                    roll.wait_turns(Path(root), 10, RELAY, False)
+                self.assertIn('RunningTurnRelayId:"' + RELAY + '"', mongo.call_args.args[1][1])
+
+    def test_failed_new_relay_cannot_veto_restoring_the_last_good_version(self):
+        route = DEPLOY[DEPLOY.index("route_to_relay() {"):DEPLOY.index("reload_active_gateway() {")]
+        restore = DEPLOY[DEPLOY.index("restore_production_runtime() {"):DEPLOY.index("write_static_only_rollback_evidence() {")]
+        with TemporaryDirectory() as root:
+            result = subprocess.run(["sh", "-eu"], input=route + restore + r"""
+release_relay=relay apps_replaced=1 relay_serving=0 relay_drained=1
+runtime_rollback_dir=. active_nginx_conf_root=. compose_dotenv_file=./test.env
+STATIC_RELEASE_SWITCH_PERFORMED=0 compose_project_name=app gateway_service=gateway
+COMPOSE=compose rollback_runtime_identity=old gateway_container_id=gateway
+handoff() { echo "$1"; [ "$1" != check-relay ]; }
+compose_run() { echo gateway; }
+reload_active_gateway() { echo reload; }
+python3() { echo "$2"; }
+if route_to_relay; then exit 11; fi
+restore_production_runtime
+""", cwd=root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["check-relay", "check-relay", "restore", "ready", "reload"])
+
+    def test_only_known_out_of_scope_design_failure_is_deferred(self):
+        replies = ['{"actualCommit":"new"}', '{"success":true,"data":{}}'] + ["ok"] * 6 + [RuntimeError("design")]
+        with patch.object(roll, "fetch", side_effect=replies * 3), \
+                patch.object(roll, "docker", side_effect=["true/unhealthy", "false/unhealthy"]):
+            with self.assertRaisesRegex(RuntimeError, "design"):
+                roll.probe("gateway", "", "new")
+            roll.probe("gateway", "", "new", "existing-fault")
+            with self.assertRaisesRegex(RuntimeError, "设计"):
+                roll.probe("gateway", "", "new", "existing-fault")
+
+    def test_legacy_rollback_always_resumes_even_when_restore_fails(self):
+        restore = DEPLOY[DEPLOY.index("restore_production_runtime() {"):DEPLOY.index("write_static_only_rollback_evidence() {")]
+        with TemporaryDirectory() as root:
+            result = subprocess.run(["sh", "-eu"], input=restore + r"""
+release_relay=relay apps_replaced=1 relay_serving=1 relay_drained=0
+runtime_rollback_dir=. active_nginx_conf_root=. compose_dotenv_file=./test.env
+STATIC_RELEASE_SWITCH_PERFORMED=0 compose_project_name=app gateway_service=gateway COMPOSE=compose
+handoff() { echo "$1"; }
+python3() { echo "$2"; return 1; }
+restore_production_runtime
+""", cwd=root, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout.splitlines(), ["pause-legacy", "restore", "resume-legacy"])
+
+    def test_do_not_cut_over_on_an_old_commit_or_failed_business_path(self):
+        for replies in (['{"actualCommit":"old"}'], ['{"actualCommit":"new"}', '{"success":false}']):
+            with patch.object(roll, "fetch", side_effect=replies):
+                with self.assertRaises(RuntimeError):
+                    roll.probe("gateway", RELAY + "-", "new")
+
+    def test_cleanup_limited_to_generated_project_and_release_label(self):
+        with patch.object(roll, "docker", side_effect=["temp1\ntemp2", "", ""]) as docker, \
+                patch.object(Path, "unlink"):
+            roll.cleanup(SimpleNamespace(relay=RELAY, config=Path("relay.conf")))
+            self.assertIn("label=com.docker.compose.project=" + RELAY, docker.call_args_list[0].args)
+            self.assertIn("label=" + roll.OWNER + "=" + RELAY, docker.call_args_list[0].args)
+            self.assertEqual(docker.call_args_list[-1].args, ("rm", "temp1", "temp2"))
+
+
+if __name__ == "__main__":
+    unittest.main()
