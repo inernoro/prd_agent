@@ -106,12 +106,18 @@ describe('新旧对比关系解析与真实封面目标选择', () => {
     ];
     expect(resolveBoardComparePairs(versionNamedFrames)).toHaveLength(0);
 
-    // 防止不同前缀的孤立 *-before 与 *-after 被误配对
+    // 防止不同前缀的孤立 *-before 与 *-after 被误配对，同时保留纯数字 01-before / 02-after 同行兼容
     const mismatchedSuffixes = [
       makeFrame({ id: 'm1', code: 'home-before', title: '首页现状', x: 60, y: 150 }),
       makeFrame({ id: 'm2', code: 'cards-after', title: '卡片改版', x: 1610, y: 150 }),
     ];
     expect(resolveBoardComparePairs(mismatchedSuffixes)).toHaveLength(0);
+
+    const numericLegacyPairs = [
+      makeFrame({ id: 'n1', code: '01-before', title: '首页现状', x: 60, y: 150 }),
+      makeFrame({ id: 'n2', code: '02-after', title: '首页改版', x: 1610, y: 150 }),
+    ];
+    expect(resolveBoardComparePairs(numericLegacyPairs)).toHaveLength(1);
   });
 
   it('便携 .dc.html 与标准 .zip 导出再导入完整保留显式 compareGroup/compareRole/compareLabel', async () => {

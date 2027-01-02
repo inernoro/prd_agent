@@ -347,14 +347,14 @@ function deriveComparePairLabel(before: DesignBoardFrame, after: DesignBoardFram
 
 function parseImplicitCompareCode(code: string): { baseKey: string; role: DesignBoardCompareRole } | null {
   const trimmed = code.trim().toLowerCase();
+  const bare = trimmed.match(/^(?:\d+[-_.])?(before|after)$/);
+  if (bare) {
+    return { baseKey: '', role: bare[1] as DesignBoardCompareRole };
+  }
   const named = trimmed.match(/^(?:\d+[-_.])?(.+?)[-_](before|after)$/);
   if (named) {
     const baseKey = named[1].replace(/^[-_.]+|[-_.]+$/g, '');
     if (baseKey) return { baseKey, role: named[2] as DesignBoardCompareRole };
-  }
-  const bare = trimmed.match(/^(?:\d+[-_.])?(before|after)$/);
-  if (bare) {
-    return { baseKey: '', role: bare[1] as DesignBoardCompareRole };
   }
   return null;
 }

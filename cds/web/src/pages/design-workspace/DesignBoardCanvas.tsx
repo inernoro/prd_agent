@@ -1884,12 +1884,12 @@ export function DesignBoardCanvas({
       }
       return;
     }
+    if (presentComparePairs.length === 0) {
+      if (presentViewMode === 'curtain') setPresentViewMode('slides');
+      return;
+    }
     const seedKey = `${activeBoard.id}::${displayedSheetId ?? ''}::${initialPresentView}::${initialFrameCode ?? ''}`;
-    if (
-      initialPresentView === 'curtain' &&
-      presentComparePairs.length > 0 &&
-      appliedInitialCurtainSeedRef.current !== seedKey
-    ) {
+    if (initialPresentView === 'curtain' && appliedInitialCurtainSeedRef.current !== seedKey) {
       appliedInitialCurtainSeedRef.current = seedKey;
       setPresentViewMode('curtain');
       const matched = initialFrameCode
@@ -1915,22 +1915,12 @@ export function DesignBoardCanvas({
         matched?.key ??
         (prev && presentComparePairs.some(item => item.key === prev) ? prev : presentComparePairs[0]!.key),
       );
-    }
-  }, [presentMode, activeBoard.id, displayedSheetId, initialPresentView, initialFrameCode, presentComparePairs]);
-
-  useEffect(() => {
-    if (!presentMode) return;
-    if (presentViewMode === 'curtain' && presentComparePairs.length === 0) {
-      setPresentViewMode('slides');
       return;
     }
-    if (
-      presentComparePairs.length > 0 &&
-      (!curtainPairKey || !presentComparePairs.some(item => item.key === curtainPairKey))
-    ) {
-      setCurtainPairKey(presentComparePairs[0]!.key);
-    }
-  }, [presentMode, presentViewMode, presentComparePairs, curtainPairKey]);
+    setCurtainPairKey(prev =>
+      prev && presentComparePairs.some(item => item.key === prev) ? prev : presentComparePairs[0]!.key,
+    );
+  }, [presentMode, presentViewMode, activeBoard.id, displayedSheetId, initialPresentView, initialFrameCode, presentComparePairs]);
 
   const activeCurtainItem = useMemo(
     () =>
@@ -5685,10 +5675,13 @@ export function DesignBoardCanvas({
     const availPresentW = Math.max(120, presentStageSize.w - (isMobile ? 24 : 128));
     const availPresentH = Math.max(120, presentStageSize.h - (curtainPairItem ? (isMobile ? 74 : 78) : 24));
     const stageTargetW = curtainPairItem
-      ? Math.max(curtainPairItem.pair.before.width, curtainPairItem.pair.after.width)
+      ? Math.max(1, curtainPairItem.pair.before.width, curtainPairItem.pair.after.width)
       : currentPresentFrame.width;
     const stageTargetH = curtainPairItem
-      ? Math.max(curtainPairItem.pair.before.height, curtainPairItem.pair.after.height)
+      ? Math.max(
+          Math.ceil(curtainPairItem.pair.before.height * (stageTargetW / Math.max(1, curtainPairItem.pair.before.width))),
+          Math.ceil(curtainPairItem.pair.after.height * (stageTargetW / Math.max(1, curtainPairItem.pair.after.width))),
+        )
       : currentPresentFrame.height;
     const presentScale =
       presentFit === 'fit'
