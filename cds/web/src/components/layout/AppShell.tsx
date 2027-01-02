@@ -919,8 +919,7 @@ function RailNav({
       <div className="flex-1" />
       <div className="cds-rail-dock">
       <div className="cds-rail-tools">
-        {showAdminNav ? <>
-        <button
+        {showMemberNav && <button
           type="button"
           className="cds-rail-item cds-rail-action-entry cds-agent-access-entry"
           onClick={() => {
@@ -934,7 +933,8 @@ function RailNav({
           <SquareTerminal />
           <span className="cds-rail-full">接入 Agent</span>
           <span className="cds-rail-short">Agent</span>
-        </button>
+        </button>}
+        {showAdminNav ? <>
         <button
           type="button"
           className="cds-rail-item cds-rail-action-entry cds-bug-report-entry"

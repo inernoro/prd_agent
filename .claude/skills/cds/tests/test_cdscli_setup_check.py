@@ -103,6 +103,9 @@ class SetupCheckTests(unittest.TestCase):
                     return
                 status = 200
                 if self.path in ("/api/agent/setup.json", FRESH_SETUP):
+                    if getattr(test, "member_device", False) and self.headers.get("X-AI-Access-Key"):
+                        self.respond(403, {"error": "device_key_scope"})
+                        return
                     body = {"version": "cds-agent-setup.v1", "cliVersion": test.version,
                             "minCliVersion": test.minimum_version}
                 elif self.path == DESIGN_SETUP:
@@ -196,14 +199,30 @@ class SetupCheckTests(unittest.TestCase):
         self.assertFalse(self.credentials.exists())
         return data["data"]
 
+    def test_member_device_reads_public_manifest_without_sending_a_device_key(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "remote", "add", "origin", "git@github.com:Org/Example.git"], cwd=self.root, check=True)
+        self.repository = "https://github.com/org/example"
+        self.member_device = True
+        args = ("--project", "proj-a", "--verify-repository")
+        result, payload = self.run_check(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(payload["data"]["connected"])
+        self.assertEqual(self.requests[0], ("/api/agent/setup.json", None))
+        self.assertEqual([path for path, key in self.requests if key == SECRET],
+                         ["/api/credentials/self-check", "/api/projects/proj-a"])
+        self.project_status = 403
+        self.assert_failure("access_denied", *args)
+
     def test_two_variable_cloud_uses_only_bound_project_and_full_repository(self):
         self.repository = "https://github.com/org/example"
         data = self.cloud(AI_ACCESS_KEY="unused")
         self.assertTrue(data["connected"])
         self.assertEqual(data["projectId"], "proj-a")
         self.assertEqual([c["stage"] for c in data["checks"]][-2:], ["repository", "access"])
+        self.assertEqual(self.requests[0], ("/api/agent/setup.json", None))
         self.assertEqual([p for p, key in self.requests if key == SECRET],
-                         ["/api/agent/setup.json", "/api/credentials/self-check", "/api/projects/proj-a"])
+                         ["/api/credentials/self-check", "/api/projects/proj-a"])
         for repo in ["https://github.com/other/example", "git@mirror.example:Org/Example.git",
                      "https://github.com/org/example-fork", "file:///org/example", ""]:
             self.repository = repo

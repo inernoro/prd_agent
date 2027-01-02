@@ -388,12 +388,15 @@ def _agent_identity_headers() -> dict[str, str]:
     return headers
 
 
+_CLI_USER_AGENT = "curl/8.5.0"
+
+
 def _auth_headers() -> dict[str, str]:
     # Cloudflare bans the default `Python-urllib/3.x` UA with error 1010
     # (browser_signature_banned). Present a curl-like UA so CF lets us
     # through — this is exactly the kind of platform-edge-case the CLI
     # centralizes so every caller benefits from the fix.
-    h: dict[str, str] = {"User-Agent": "curl/8.5.0", **_agent_identity_headers()}
+    h: dict[str, str] = {"User-Agent": _CLI_USER_AGENT, **_agent_identity_headers()}
     pk = os.environ.get("CDS_PROJECT_KEY", "").strip()
     if pk:
         h["X-AI-Access-Key"] = pk
@@ -414,7 +417,7 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 def _request(method: str, path: str, body: Any = None, timeout: float = 15,
              extra_headers: dict[str, str] | None = None,
              fatal_network_errors: bool = True,
-             follow_redirects: bool = True) -> tuple[int, Any, dict[str, str]]:
+             follow_redirects: bool = True, *, public_setup: bool = False) -> tuple[int, Any, dict[str, str]]:
     """Low-level HTTP: returns (status, parsed_json_or_text, headers).
 
     每个请求都带 X-CdsCli-Version 头，服务端如响应 X-Cds-Cli-Latest 就
@@ -425,7 +428,7 @@ def _request(method: str, path: str, body: Any = None, timeout: float = 15,
     headers = {
         "Accept": "application/json",
         "X-CdsCli-Version": VERSION,
-        **_auth_headers(),
+        **({"User-Agent": _CLI_USER_AGENT} if public_setup else _auth_headers()),
     }
     if extra_headers:
         headers.update(extra_headers)
@@ -1044,10 +1047,11 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
             diagnostics["requestId"] = request_id
         _fail_setup_check(checks, stage, reason, action, **diagnostics, **evidence)
 
-    def request(path: str) -> tuple[int, Any, dict[str, str]]:
+    def request(path: str, *, public_setup: bool = False) -> tuple[int, Any, dict[str, str]]:
         nonlocal request_id
         response = (_design_read(path, 10) if design_access else
-                    _request("GET", path, timeout=10, fatal_network_errors=False, follow_redirects=False))
+                    _request("GET", path, timeout=10, fatal_network_errors=False, follow_redirects=False,
+                             public_setup=public_setup))
         if design_access and _missing_design_response(*response):
             _fail_setup_check(checks, "protocol", "empty_response",
                               "读取时连续收到空白 HTTP 400，未收到 CDS 回执。稍后用原授权重试。")
@@ -1162,7 +1166,10 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
     print("接入自检：核对服务端协议与版本。", file=sys.stderr)
     implementation = design_access == "implementation" or (design_access in ("read", "feedback") and "cds-build" in selected)
     setup_path = _design_setup_path(project, implementation=implementation) if design_access else "/api/agent/setup.json"
-    status, manifest, _ = request(setup_path)
+    # Member device keys are scoped to project APIs. Discover the public
+    # protocol without a key, then authenticate both identity and project reads.
+    check_repository = cloud or getattr(args, "verify_repository", False)
+    status, manifest, _ = request(setup_path, public_setup=check_repository)
     incompatible_status = implementation and _implementation_bundle_incompatible(status, manifest)
     if ((status != 200 and not incompatible_status) or not isinstance(manifest, dict)
             or manifest.get("version") != "cds-agent-setup.v1"):
@@ -1249,7 +1256,6 @@ def cmd_setup_check(args: argparse.Namespace) -> None:
             fail("authorization", "system_scope_required", "当前全局凭据只限建项目或指定项目，不能证明系统访问范围；请由人类在 CDS 页面处理，不自行扩大权限。")
     checks.append({"stage": "authorization", "passed": True, "kind": identity.get("kind")})
     path = "/api/projects/" + urllib.parse.quote(project, safe="") if project else "/api/config"
-    check_repository = cloud or getattr(args, "verify_repository", False)
     receipt = check_repository and manifest.get("projectReadReceipt") == "v1"
     unavailable = "未能核对当前 Git origin 或项目仓库地址。请在项目仓库内运行，不能按目录名猜测。"
     mismatch = "当前仓库和项目的 Git 地址不一致，已停止。请核对站点、仓库和项目 Key，原配置未变。"
