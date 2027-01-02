@@ -107,7 +107,7 @@ class ReleaseWiring(unittest.TestCase):
     def test_only_renew_the_outgoing_pool_after_nginx_stops_accepting(self):
         active = "PID COMMAND\n 123 nginx: worker process\n 456 nginx: worker process"
         closing = active.replace("123 nginx: worker process", "123 nginx: worker process is shutting down")
-        with patch.object(roll, "docker", side_effect=[active, closing, "app", "original", "",
+        with patch.object(roll, "docker", side_effect=[active, closing, "app", "original", "1", "",
                                                         closing, "relayapi", ""]) as docker:
             roll.renew_subscriptions("gateway", {"123"}, RELAY, True)
             self.assertEqual(docker.call_count, 1)
@@ -116,17 +116,42 @@ class ReleaseWiring(unittest.TestCase):
             calls = [c.args for c in docker.call_args_list]
             self.assertIn("label=com.docker.compose.project=app", calls[3])
             self.assertIn("label=com.docker.compose.service=api", calls[3])
-            self.assertIn("label=" + roll.OWNER + "=" + RELAY, calls[6])
-            self.assertEqual([c for c in calls if c[0] == "exec"],
-                             [("exec", name, "touch", "-h", roll.RENEWAL_MARKER) for name in ("original", "relayapi")])
+            self.assertIn("label=" + roll.OWNER + "=" + RELAY, calls[7])
+            self.assertEqual([(c[1], c[-1]) for c in calls if c[0] == "exec"],
+                             [(name, roll.RENEWAL_MARKER) for name in ("original", "relayapi")])
+        with patch.object(roll, "docker", side_effect=[closing, "app", "legacy", "<no value>"]) as docker:
+            roll.renew_subscriptions("gateway", {"123"}, RELAY, True)
+            self.assertFalse(any(c.args[0] == "exec" for c in docker.call_args_list))
         with patch.object(roll, "docker", side_effect=[closing, "app", "a\nb"]):
             with self.assertRaisesRegex(RuntimeError, "唯一"):
                 roll.renew_subscriptions("gateway", {"123"}, RELAY, True)
 
+    def test_notification_creates_and_replaces_file_without_following_links(self):
+        def local(*args):
+            self.assertEqual(args[:2], ("exec", "api"))
+            subprocess.run(args[2:], check=True)
+
+        with TemporaryDirectory() as root, patch.object(roll, "docker", side_effect=local):
+            marker = Path(root) / "renew"
+            with patch.object(roll, "RENEWAL_MARKER", str(marker)):
+                roll.signal_api("api")
+                before = marker.stat()
+                self.assertEqual(before.st_mode & 0o777, 0o600)
+                roll.signal_api("api")
+                self.assertNotEqual(before.st_ino, marker.stat().st_ino)
+                reference = Path(root) / "reference"
+                marker.rename(reference)
+                marker.symlink_to(reference)
+                roll.signal_api("api")
+                self.assertFalse(marker.is_symlink())
+                self.assertTrue(reference.is_file())
+                self.assertEqual(sorted(p.name for p in Path(root).iterdir()), ["reference", "renew"])
+
     def test_notifying_subscribers_is_never_proof_of_drain(self):
         destination = f"branches/{RELAY}.conf"
         with TemporaryDirectory() as root, patch.object(roll, "docker", return_value=destination), \
-                patch.object(roll, "report_drain") as report, patch.object(roll, "renew_subscriptions") as notify, \
+                patch.object(roll, "report_drain") as report, patch.object(roll, "report_requests") as requests, \
+                patch.object(roll, "renew_subscriptions") as notify, \
                 patch.object(roll, "wait_turns") as turns, \
                 patch.object(roll, "workers", side_effect=[{"1"}, {"1"}, {"1", "2"}, {"1", "2"}, {"1", "2"}]), \
                 patch.object(roll.time, "monotonic", side_effect=[0, 5, 7, 38, roll.DRAIN_SECONDS + 1]), \
@@ -136,6 +161,7 @@ class ReleaseWiring(unittest.TestCase):
             self.assertEqual(notify.call_count, 2)
             notify.assert_called_with("gateway", {"1"}, RELAY, True)
             report.assert_called_once_with("gateway", 38)
+            requests.assert_called_once_with(Path(root), 38)
             turns.assert_not_called()
             self.assertEqual(json.loads((Path(root) / "draining.json").read_text())["workers"], ["1"])
 

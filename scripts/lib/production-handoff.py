@@ -8,6 +8,7 @@ import runpy
 import subprocess
 import sys
 import time
+from urllib.parse import urlsplit
 
 
 APPS = ("api", "llmgw", "llmgw-serve", "llmgw-serve-b", "llmgw-web", "design-opendesign")
@@ -206,6 +207,20 @@ def workers(gateway):
     return pids
 
 
+def signal_api(container):
+    # The API has a read-only root and a private /tmp. GNU touch -h cannot
+    # create a missing path, unlike BusyBox. Replace an empty file atomically
+    # without writing through any existing link.
+    docker("exec", container, "sh", "-ec", """
+        umask 077
+        test ! -d "$1"
+        file=$(mktemp "$1.XXXXXX")
+        trap 'rm -f "$file"' EXIT
+        mv -f "$file" "$1"
+        test -f "$1" && test ! -L "$1"
+    """, "map-renew", RENEWAL_MARKER)
+
+
 def renew_subscriptions(gateway, pending, relay, to_relay):
     """Notify only the outgoing API, after its workers have stopped accepting traffic."""
     listing = docker("top", gateway, "-eo", "pid,args")
@@ -221,9 +236,12 @@ def renew_subscriptions(gateway, pending, relay, to_relay):
         filters = [f"label={OWNER}={relay}", f"name=^/{relay}-api$"]
     ids = docker("ps", "-q", "--filter", filters[0], "--filter", filters[1]).split()
     require(len(ids) == 1, "无法唯一确认待退出的 API")
-    # /tmp belongs to this container. Never put the signal in the shared upload
-    # volume. A legacy API ignores it, in which case retirement still waits.
-    docker("exec", ids[0], "touch", "-h", RENEWAL_MARKER)
+    if to_relay:
+        protocol = docker("inspect", "--format", '{{index .Config.Labels "' + PROTOCOL + '"}}', ids[0])
+        if protocol != "1":
+            print(f"旧 API 未声明交接协议，等待 {len(pending)} 个旧进程自然退出", flush=True)
+            return
+    signal_api(ids[0])
     print(f"已发送旧 API 续订通知，仍需等待 {len(pending)} 个旧进程自然退出", flush=True)
 
 
@@ -245,14 +263,47 @@ def report_drain(gateway, elapsed):
         print("WARN: 未取得网关连接计数，仍按旧进程实际退出情况判断", file=sys.stderr)
 
 
-def wait_turns(checkpoint, deadline, relay, to_relay):
-    # ChatAgentService sets RunningTurnId before enqueue, including on the old
-    # release. Only this exact relay can be the new owner. Legacy versions can
-    # leave a previous release's id behind after rollback, so drain those too.
+def mongo_read(checkpoint, script, timeout):
     indexes = runpy.run_path(str(Path(__file__).resolve().parents[1] / "release-mongo-indexes.py"))
     run = indexes["default_runner"]
     mongo = json.loads((checkpoint / "containers.json").read_text())["mongodb"]["id"]
     conn = indexes["resolve_connection"]({**os.environ, "PRD_AGENT_MONGO_CONTAINER": mongo}, run)
+    return indexes["run_mongosh"](conn, ["--eval", script], run, timeout)
+
+
+def report_requests(checkpoint, elapsed):
+    # Running log entries may be stale and both generations share the log.
+    # Only use aggregate counts for diagnosis, never as permission to stop.
+    try:
+        host = urlsplit(os.environ.get("PRD_AGENT_PUBLIC_BASE_URL", "")).hostname
+        require(host and re.fullmatch(r"[a-z0-9.-]+", host), "未识别公网主机")
+        script = r"""
+        const now = Date.now();
+        const counts = [0,0,0,0,0,0];
+        db.getCollection("apirequestlogs").find({
+            Status:"running", EndedAt:null,
+            AbsoluteUrl:{$regex:%s},
+            StartedAt:{$gte:new Date(now-7200000),$lt:new Date(now-%d)}
+        }, {_id:0,Method:1,Path:1,IsEventStream:1}).limit(200).maxTimeMS(3000).forEach(row => {
+            const paths = [/^\/api\/changelog\/stream$/i, /^\/api\/v1\/groups\/[^/]+\/messages\/stream$/i,
+                           /^\/api\/v1\/chat-runs\/[^/]+\/stream$/i, /^\/api\/infra-agent-sessions\/[^/]+\/stream$/i];
+            const n = row.Method === "GET" ? paths.findIndex(re => re.test(row.Path)) : -1;
+            counts[n >= 0 ? n : row.IsEventStream ? 4 : 5]++;
+        });
+        print("MAP_COUNTS " + counts.join(" "));
+        """ % (json.dumps("^https?://" + re.escape(host) + "/api/"), int(elapsed * 1000))
+        result = mongo_read(checkpoint, script, 10)
+        counts = re.search(r"(?m)^MAP_COUNTS (\d+(?: \d+){5})$", result.stdout)
+        require(result.returncode == 0 and counts, "未取得请求分类计数")
+        print("切换前未结束的请求日志抽样（更新/群消息/对话订阅/工作台/其他流/其他）" + counts[1], flush=True)
+    except (KeyError, OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        print("WARN: 无法统计长请求类型，仍按旧进程实际退出情况判断", file=sys.stderr)
+
+
+def wait_turns(checkpoint, deadline, relay, to_relay):
+    # ChatAgentService sets RunningTurnId before enqueue, including on the old
+    # release. Only this exact relay can be the new owner. Legacy versions can
+    # leave a previous release's id behind after rollback, so drain those too.
     remaining = int(deadline - time.monotonic())
     require(remaining > 0, "没有足够时间确认在途对话，保留应用组")
     script = """
@@ -265,7 +316,7 @@ def wait_turns(checkpoint, deadline, relay, to_relay):
     }
     print('MAP_TURNS_DRAINED');
     """ % (remaining * 1000, json.dumps({"$ne": relay} if to_relay else relay))
-    result = indexes["run_mongosh"](conn, ["--eval", script], run, remaining + 15)
+    result = mongo_read(checkpoint, script, remaining + 15)
     require(result.returncode == 0 and "MAP_TURNS_DRAINED" in result.stdout.splitlines(),
             "仍有对话执行中或无法确认队列，保留应用组")
     print("已确认本次切换前的正式站对话排空")
@@ -293,6 +344,7 @@ def rotate(gateway, expected, commit, checkpoint=None, relay=None):
     started = time.monotonic()
     deadline = started + DRAIN_SECONDS
     next_renewal = started + 3
+    reported = False
     while True:
         current = workers(gateway)
         if current - previous and not current & retired:
@@ -306,6 +358,9 @@ def rotate(gateway, expected, commit, checkpoint=None, relay=None):
             renew_subscriptions(gateway, current & retired, relay, expected == f"branches/{relay}.conf")
             if now - started >= 30:
                 report_drain(gateway, now - started)
+                if checkpoint and not reported:
+                    report_requests(checkpoint, now - started)
+                    reported = True
             next_renewal = now + 30
         time.sleep(1)
     if records:
