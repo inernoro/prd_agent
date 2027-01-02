@@ -1,5 +1,5 @@
 using System.Linq.Expressions;
-using System.Text.RegularExpressions;
+using PrdAgent.Api.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MongoDB.Bson;
@@ -293,20 +293,6 @@ public class ExecutiveController : ControllerBase
         if (days < 0) days = 0;
         var periodStart = days > 0 ? DateTime.UtcNow.Date.AddDays(-days + 1) : DateTime.MinValue;
 
-        // 已知 Agent 路由前缀 → appKey 映射
-        var agentRoutePrefixes = new Dictionary<string, string>
-        {
-            { "/api/prd-agent/", "prd-agent" },
-            { "/api/visual-agent/", "visual-agent" },
-            { "/api/literary-agent/", "literary-agent" },
-            { "/api/defect-agent/", "defect-agent" },
-            { "/api/ai-toolbox/", "ai-toolbox" },
-            { "/api/open-platform/", "open-platform" },
-            { "/api/v1/open-platform/", "open-platform" }, // 开放平台 Chat API (OpenPlatformChatController)
-            { "/api/report-agent/", "report-agent" },
-            { "/api/video-agent/", "video-agent" },
-        };
-
         // ── 1. LLM 调用统计 (llm_request_logs) ──
         var llmLogs = await _db.LlmRequestLogs
             .Find(l => l.StartedAt >= periodStart && l.AppCallerCode != null)
@@ -337,27 +323,12 @@ public class ExecutiveController : ControllerBase
 
         // ── 2. API 调用统计 (api_request_logs) ──
         // 只查写操作 (POST/PUT/DELETE)，排除纯读取 GET 请求，更能反映真实使用量
-        var apiLogs = await _db.ApiRequestLogs
-            .Find(l => l.StartedAt >= periodStart
-                        && l.Method != "GET"
-                        && l.StatusCode >= 200 && l.StatusCode < 400)
-            .Project(l => new { l.Path, l.UserId })
-            .ToListAsync();
-
-        var apiByAgent = apiLogs
-            .Select(l =>
-            {
-                foreach (var kv in agentRoutePrefixes)
-                    if (l.Path.StartsWith(kv.Key, StringComparison.OrdinalIgnoreCase))
-                        return new { AppKey = kv.Value, l.UserId };
-                return null;
-            })
-            .Where(x => x != null)
-            .GroupBy(x => x!.AppKey)
+        var apiGroups = await ApiLogQueries.AgentUsageAsync(_db.ApiRequestLogs, periodStart, HttpContext.RequestAborted);
+        var apiByAgent = apiGroups.GroupBy(x => x.Agent)
             .ToDictionary(g => g.Key, g => new
             {
-                apiCalls = g.Count(),
-                apiUsers = g.Select(x => x!.UserId).Where(u => u != null && u != "anonymous").Distinct().Count(),
+                apiCalls = g.Sum(x => x.Count),
+                apiUsers = g.Select(x => x.User).Where(u => u != null && u != "anonymous").Distinct().Count(),
             });
 
         // ── 3. 合并：以两个数据源的并集为准 ──
@@ -484,17 +455,6 @@ public class ExecutiveController : ControllerBase
         var userIds = humanUsers.Select(u => u.UserId).ToHashSet();
 
         // --- Agent 使用量 (llm_request_logs + api_request_logs 合并) ---
-        var agentRoutePrefixes = new Dictionary<string, string>
-        {
-            { "/api/prd-agent/", "prd-agent" },
-            { "/api/visual-agent/", "visual-agent" },
-            { "/api/literary-agent/", "literary-agent" },
-            { "/api/defect-agent/", "defect-agent" },
-            { "/api/ai-toolbox/", "ai-toolbox" },
-            { "/api/report-agent/", "report-agent" },
-            { "/api/video-agent/", "video-agent" },
-        };
-
         var aggOpts = new AggregateOptions { AllowDiskUse = true };
 
         // LLM 维度：服务端按 {AppCallerCode,UserId} 分组（基数 = 不同 appcaller×用户，
@@ -516,60 +476,16 @@ public class ExecutiveController : ControllerBase
             inner[row.UserId] = inner.GetValueOrDefault(row.UserId) + row.C;
         }
 
-        // API 维度（写操作）：Path 含资源 GUID（如 /api/prd-agent/sessions/{guid}/messages），
-        // 若按原始 Path 分组基数≈文档数，既失去聚合意义又会撞 $group 100MB 内存上限。
-        // 改为在管道内用 $switch 把 Path 前缀直接归一成 appKey，再按 {appKey,UserId} 分组，
-        // 基数收敛到 ≈7×用户数（与 LLM 维度同量级）。
-        var apiPrefixRegex = "^(" + string.Join("|", agentRoutePrefixes.Keys.Select(Regex.Escape)) + ")";
-        var switchBranches = new BsonArray(agentRoutePrefixes.Select(kv => new BsonDocument
-        {
-            { "case", new BsonDocument("$regexMatch", new BsonDocument
-                {
-                    { "input", "$Path" },
-                    { "regex", "^" + Regex.Escape(kv.Key) },
-                    { "options", "i" },
-                }) },
-            { "then", kv.Value },
-        }));
-
-        var apiPipeline = new BsonDocument[]
-        {
-            new("$match", new BsonDocument
-            {
-                { "StartedAt", new BsonDocument("$gte", periodStart) },
-                { "Method", new BsonDocument("$ne", "GET") },
-                { "StatusCode", new BsonDocument { { "$gte", 200 }, { "$lt", 400 } } },
-                { "UserId", new BsonDocument("$nin", new BsonArray { BsonNull.Value, "anonymous" }) },
-                { "Path", new BsonRegularExpression(apiPrefixRegex, "i") },
-            }),
-            new("$set", new BsonDocument("_ak", new BsonDocument("$switch", new BsonDocument
-            {
-                { "branches", switchBranches },
-                { "default", BsonNull.Value },
-            }))),
-            new("$match", new BsonDocument("_ak", new BsonDocument("$ne", BsonNull.Value))),
-            new("$group", new BsonDocument
-            {
-                { "_id", new BsonDocument { { "ak", "$_ak" }, { "u", "$UserId" } } },
-                { "c", new BsonDocument("$sum", 1) },
-            }),
-        };
-
-        var apiGroups = await _db.ApiRequestLogs
-            .Aggregate<BsonDocument>(apiPipeline, aggOpts)
-            .ToListAsync();
-
+        // 排行榜仍只计算七个 Agent 的真人调用，开放平台只进入概览。
+        var apiGroups = await ApiLogQueries.AgentUsageAsync(_db.ApiRequestLogs, periodStart, HttpContext.RequestAborted);
         var apiAgentUserCounts = new Dictionary<string, Dictionary<string, int>>();
         foreach (var row in apiGroups)
         {
-            var id = row["_id"].AsBsonDocument;
-            var matchedKey = id["ak"].AsString;
-            var uid = id["u"].IsString ? id["u"].AsString : null;
-            if (string.IsNullOrEmpty(uid) || !userIds.Contains(uid)) continue;
-            var c = row["c"].ToInt32();
-            if (!apiAgentUserCounts.TryGetValue(matchedKey, out var inner))
-                apiAgentUserCounts[matchedKey] = inner = new Dictionary<string, int>();
-            inner[uid] = inner.GetValueOrDefault(uid) + c;
+            var uid = row.User;
+            if (row.Agent == "open-platform" || string.IsNullOrEmpty(uid) || uid == "anonymous" || !userIds.Contains(uid)) continue;
+            if (!apiAgentUserCounts.TryGetValue(row.Agent, out var inner))
+                apiAgentUserCounts[row.Agent] = inner = new Dictionary<string, int>();
+            inner[uid] = inner.GetValueOrDefault(uid) + row.Count;
         }
 
         // 合并两个数据源

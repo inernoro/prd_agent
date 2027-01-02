@@ -1,0 +1,340 @@
+"""Keep the public Nginx and data services online while Compose replaces MAP applications."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+import time
+
+
+APPS = ("api", "llmgw", "llmgw-serve", "llmgw-serve-b", "llmgw-web", "design-opendesign")
+DATA = ("mongodb", "redis")
+OWNER = "org.map.release.relay"
+PROTOCOL = "org.map.release.handoff"
+NETWORK = "prdagent-network"
+# CDS bounds the entire release command to 30 minutes. Keep time for a reverse
+# cutover. A timeout cancels replacement, it never authorizes killing a stream.
+DRAIN_SECONDS = 540
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def command(*args, stdin=None, timeout=30):
+    # Compose diagnostics can contain interpolated values. Never relay its output on errors.
+    result = subprocess.run(args, input=stdin, capture_output=True, text=True, timeout=timeout)
+    require(not result.returncode, f"{args[0]} {args[1]} 执行失败，退出码 {result.returncode}")
+    return result.stdout.strip()
+
+
+def docker(*args, **kwargs):
+    return command("docker", *args, **kwargs)
+
+
+def relay_model(model, relay):
+    """Only the transient application pool gets new names. No new ingress, data or DNS aliases."""
+    source = model["services"]
+    require(set(source) == {*APPS, *DATA, "gateway"}, "服务清单变化，请先核对发布范围")
+    require(model["networks"][NETWORK].get("external"), "发布需要当前的外部生产网络")
+    services, volumes = {}, {}
+    for name in APPS:
+        service = source[name]
+        require(not service.get("ports") and set(service["networks"]) == {NETWORK},
+                f"{name} 的端口或网络不符合并行运行要求")
+        service.pop("depends_on", None)
+        service.pop("build", None)
+        service["container_name"] = f"{relay}-{name}"
+        service["networks"] = {NETWORK: None}
+        service["restart"] = "no"
+        service.setdefault("labels", {})[OWNER] = relay
+        for mount in service.get("volumes", []):
+            if mount["type"] == "volume":
+                key = mount["source"]
+                volumes[key] = {"external": True, "name": model["volumes"][key]["name"]}
+        env = service.setdefault("environment", {})
+        if name == "api":
+            env.update(DesignRuntime__OpenDesign__BaseUrl=f"http://{relay}-design-opendesign:8093",
+                       Deployment__ReleaseRelay="true",
+                       Deployment__ReleaseRelayId=relay,
+                       Deployment__SharedScheduledWorkEnabled="false",
+                       PlatformKeyIntegrity__ManageGlobalNotification="false",
+                       Deployment__AdoptLegacyBranchOwners="false",
+                       Transcript__AdoptLegacyUnownedRuns="false",
+                       LlmGateway__ModelUpgrades__ScheduledCanaryEnabled="false")
+        if name.startswith("llmgw"):
+            env.update(LlmGateway__Retention__WorkerEnabled="false",
+                       LlmGateway__ModelUpgrades__WorkerEnabled="false")
+        if name == "llmgw-web":
+            # The inner Nginx resolves its own /llmgw/gw/* backends via Docker DNS.
+            # Rewrite only the disposable container's copy before its first request.
+            service["entrypoint"] = ["/bin/sh", "-ec"]
+            service["command"] = [
+                f"sed -i 's/ llmgw-serve;/ {relay}-llmgw-serve;/g; s/ llmgw;/ {relay}-llmgw;/g' "
+                "/etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'"]
+        services[service["container_name"]] = service
+    return {"services": services, "volumes": volumes, "networks": {NETWORK: model["networks"][NETWORK]}}
+
+
+def relay_config(template, relay):
+    for name, port in (("api", 8080), ("llmgw", 8090), ("llmgw-web", 80),
+                       ("llmgw-serve", 8091), ("llmgw-serve-b", 8091)):
+        pattern = rf"(?m)^(\s*(?:server\s+|proxy_pass\s+http://)){name}:{port}\b"
+        template, count = re.subn(pattern, rf"\g<1>{relay}-{name}:{port}", template)
+        require(count, f"缺少网关上游 {name}")
+    return template
+
+
+def check_infrastructure(snapshot, model):
+    """Recreation of a DB/cache or gateway is a separate maintenance operation."""
+    for name in (*DATA, "gateway"):
+        old = snapshot[name]
+        require(old["running"], f"发布前 {name} 未运行")
+        row = json.loads(docker("inspect", old["id"]))[0]
+        require(row["State"]["Running"] and row["Id"] == old["id"], f"{name} 运行实例发生变化")
+        if name == "gateway":
+            continue
+        cfg = model["services"][name]
+        actual = row["Config"]
+        wanted_image = cfg["image"]
+        same_image = (actual["Image"] == wanted_image or
+                      docker("image", "inspect", "--format", "{{.Id}}", wanted_image) == row["Image"])
+        require(same_image and (not cfg.get("command") or cfg["command"] == actual["Cmd"])
+                and all(f"{key}={value}" in actual["Env"] for key, value in cfg.get("environment", {}).items())
+                and all(any(m.get("Name") == model["volumes"][v["source"]]["name"]
+                            and m["Destination"] == v["target"] for m in row["Mounts"])
+                        for v in cfg.get("volumes", []) if v["type"] == "volume"),
+                f"{name} 镜像、启动参数或数据配置变更，需要单独迁移，保留在线实例")
+        print(f"保留 {name} {old['id'][:12]}", flush=True)
+
+
+def verify_preserved(checkpoint):
+    snapshot = json.loads((checkpoint / "containers.json").read_text())
+    for name in (*DATA, "gateway"):
+        cid = snapshot[name]["id"]
+        require(docker("inspect", "--format", "{{.State.Running}}", cid) == "true",
+                f"{name} 原运行实例未保留")
+        print(f"已验证 {name} 仍由原实例 {cid[:12]} 提供服务")
+
+
+def start(args):
+    model = json.load(sys.stdin)
+    snapshot = json.loads((args.checkpoint / "containers.json").read_text())
+    require(snapshot["gateway"]["id"].startswith(args.gateway), "生产入口与备份不一致")
+    check_infrastructure(snapshot, model)
+    mem = re.search(r"MemAvailable:\s+(\d+)", Path("/proc/meminfo").read_text())
+    require(mem and int(mem[1]) >= 1024 * 1024, "可用内存不足 1 GiB，停止并行预热并保留原服务")
+    require(not docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={args.relay}"),
+            "并行发布项目已存在")
+    desired = relay_model(model, args.relay)
+    # The resolved model contains credentials. Pass it through stdin only, with a second
+    # interpolation disabled. Always use the exact local images selected by the release.
+    for name, service in desired["services"].items():
+        service["image"] = docker("image", "inspect", "--format", "{{.Id}}", service["image"])
+    # An older API could reconcile live turns before responding to its first
+    # health probe. Check the immutable image itself before creating anything.
+    api_image = desired["services"][args.relay + "-api"]["image"]
+    labels = json.loads(docker("image", "inspect", "--format", "{{json .Config.Labels}}", api_image))
+    require((labels or {}).get(PROTOCOL) == "1",
+            "目标 API 镜像不支持并行发布，保留在线版本。历史版本须使用其原发布记录恢复")
+    config = relay_config(Path("deploy/nginx/conf.d/branches/_standalone.conf").read_text(), args.relay)
+    with args.config.open("x") as target:
+        target.write(config)
+    args.config.chmod(0o644)
+    print(f"并行预热 {args.relay}，可用内存 {int(mem[1]) // 1024} MiB", flush=True)
+    command(*args.compose.split(), "-p", args.relay, "-f", "-", "up", "-d", "--no-deps",
+            "--no-build", "--pull", "never", stdin=json.dumps(desired).replace("$", "$$"), timeout=150)
+    ready(args, args.relay + "-")
+
+
+def fetch(gateway, url):
+    try:
+        return docker("exec", gateway, "wget", "-q", "-T", "5", "-O", "-", "http://" + url, timeout=9)
+    except (RuntimeError, subprocess.TimeoutExpired):
+        raise RuntimeError(f"{url} 未就绪") from None
+
+
+def probe(gateway, prefix, commit, design="required"):
+    version = json.loads(fetch(gateway, f"{prefix}api:8080/api/version"))
+    if commit:
+        require(version.get("actualCommit") == commit, "API 运行版本不一致")
+    options = json.loads(fetch(gateway, f"{prefix}api:8080/api/v1/auth/miduo-planet/options"))
+    require(options.get("success") is True and isinstance(options.get("data"), dict), "登录配置未就绪")
+    for endpoint in ("api:8080/health", "llmgw:8090/gw/healthz", "llmgw-serve:8091/gw/v1/healthz",
+                     "llmgw-serve-b:8091/gw/v1/healthz", "llmgw-web:80/llmgw/gw/healthz",
+                     "llmgw-web:80/llmgw/gw/v1/healthz"):
+        fetch(gateway, prefix + endpoint)
+    try:
+        fetch(gateway, prefix + "design-opendesign:8093/healthz/ready")
+    except RuntimeError:
+        if design != "existing-fault":
+            raise
+        # The permanent group still goes through check_design_runtime_after_deploy.
+        state = docker("inspect", "--format", "{{.State.Running}}/{{.State.Health.Status}}",
+                       (prefix or "prdagent-") + "design-opendesign")
+        require(state in ("true/starting", "true/unhealthy"), "设计引擎状态与已知故障不符")
+        print("WARN: 设计引擎已存在就绪故障且不在变更范围，保留发布后完整检查", file=sys.stderr)
+
+
+def ready(args, prefix):
+    deadline = time.monotonic() + args.warmup_seconds
+    last = ""
+    while True:
+        try:
+            probe(args.gateway, prefix, args.commit, args.design)
+            print(f"应用就绪，已核对 API、登录、网关双实例和控制台 {prefix or '正式组'}")
+            return
+        except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+            reason = str(error) if isinstance(error, RuntimeError) else type(error).__name__
+            if reason != last:
+                print(f"等待预热，{reason}", flush=True)
+                last = reason
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"应用预热超时，{reason}") from None
+            time.sleep(2)
+
+
+def workers(gateway):
+    listing = docker("top", gateway, "-eo", "pid,args")
+    pids = set(re.findall(r"(?m)^\s*(\d+)\s+nginx: worker process\b", listing))
+    require(pids, "未能确认 Nginx 工作进程")
+    return pids
+
+
+def wait_turns(checkpoint, deadline, relay, to_relay):
+    # ChatAgentService sets RunningTurnId before enqueue, including on the old
+    # release. Only this exact relay can be the new owner. Legacy versions can
+    # leave a previous release's id behind after rollback, so drain those too.
+    indexes = runpy.run_path(str(Path(__file__).resolve().parents[1] / "release-mongo-indexes.py"))
+    run = indexes["default_runner"]
+    mongo = json.loads((checkpoint / "containers.json").read_text())["mongodb"]["id"]
+    conn = indexes["resolve_connection"]({**os.environ, "PRD_AGENT_MONGO_CONTAINER": mongo}, run)
+    remaining = int(deadline - time.monotonic())
+    require(remaining > 0, "没有足够时间确认在途对话，保留应用组")
+    script = """
+    const until = Date.now() + %d;
+    const sessions = db.getCollection('chat_agent_sessions');
+    const filter = {DeploymentSlug:null, RunningTurnId:{$ne:null}, RunningTurnRelayId:%s};
+    while (sessions.find(filter, {_id:1}).limit(1).maxTimeMS(5000).hasNext()) {
+        if (Date.now() >= until) quit(42);
+        sleep(2000);
+    }
+    print('MAP_TURNS_DRAINED');
+    """ % (remaining * 1000, json.dumps({"$ne": relay} if to_relay else relay))
+    result = indexes["run_mongosh"](conn, ["--eval", script], run, remaining + 15)
+    require(result.returncode == 0 and "MAP_TURNS_DRAINED" in result.stdout.splitlines(),
+            "仍有对话执行中或无法确认队列，保留应用组")
+    print("已确认本次切换前的正式站对话排空")
+
+
+def rotate(gateway, expected, commit, checkpoint=None, relay=None):
+    require(docker("exec", gateway, "readlink", "/etc/nginx/conf.d/default.conf") == expected,
+            "网关未看到本次切换目标")
+    previous = workers(gateway)
+    # If returning after an aborted drain, stragglers already serving the
+    # destination must remain online. Wait only for workers serving the other pool.
+    retired = set(previous)
+    records = checkpoint / "draining.json" if checkpoint else None
+    if records and records.exists():
+        pending = json.loads(records.read_text())
+        if pending["destination"] != expected:
+            retired.difference_update(pending["workers"])
+    docker("exec", gateway, "nginx", "-t")
+    docker("exec", gateway, "nginx", "-s", "reload")
+    # nginx -s reload returns before workers start or previous requests finish.
+    deadline = time.monotonic() + DRAIN_SECONDS
+    while True:
+        current = workers(gateway)
+        if current - previous and not current & retired:
+            break
+        if time.monotonic() >= deadline:
+            if records:
+                records.write_text(json.dumps({"destination": expected, "workers": sorted(current & retired)}))
+            raise RuntimeError("旧连接尚未排空，保留原服务，禁止强行中断")
+        time.sleep(1)
+    if records:
+        records.unlink(missing_ok=True)
+    version = json.loads(fetch(gateway, "127.0.0.1/api/version"))
+    require(not commit or version.get("actualCommit") == commit, "网关切换后版本不一致")
+    fetch(gateway, "127.0.0.1:8081/llmgw/gw/v1/healthz")
+    if checkpoint:
+        wait_turns(checkpoint, deadline, relay, expected == f"branches/{relay}.conf")
+    print(f"Nginx 已切换到 {expected}，待退出的 {len(retired)} 个工作进程均已排空")
+
+
+def legacy_rollback(args, pause):
+    # The pre-handoff API reconciles every running turn on startup. Fence
+    # acceptance before taking the last snapshot, then reopen after readiness.
+    api = json.loads((args.checkpoint / "containers.json").read_text())["api"]
+    model = json.loads((args.checkpoint / api["compose"]).read_text())
+    if model["services"]["api"]["environment"].get("Deployment__HandoffDirectory"):
+        return
+    container = args.relay + "-api"
+    if not docker("ps", "-q", "--filter", f"label={OWNER}={args.relay}",
+                  "--filter", f"name=^/{container}$"):
+        return
+    if not pause:
+        docker("exec", container, "rm", "-f", "/tmp/map-restore-pending")
+        print("旧版恢复检查结束，已开放临时组对话接单")
+        return
+    print("旧版无交接锁，等待临时组对话完成后再恢复", flush=True)
+    docker("exec", container, "sh", "-ec",
+           "touch /tmp/map-restore-pending; "
+           "while :; do set -- /tmp/map-claim-*; [ -e \"$1\" ] || break; sleep 1; done",
+           timeout=90)
+    wait_turns(args.checkpoint, time.monotonic() + DRAIN_SECONDS, args.relay, False)
+
+
+def cleanup(args):
+    ids = docker("ps", "-aq", "--filter", f"label=com.docker.compose.project={args.relay}",
+                 "--filter", f"label={OWNER}={args.relay}").split()
+    if ids:
+        docker("stop", "-t", "45", *ids, timeout=75)
+        docker("rm", *ids)
+    args.config.unlink(missing_ok=True)
+    print(f"已清理临时应用组 {args.relay}，保留共享卷和网络")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["start", "check-relay", "ready", "rotate", "verify", "cleanup",
+                                           "pause-legacy", "resume-legacy"])
+    parser.add_argument("relay")
+    parser.add_argument("gateway")
+    parser.add_argument("root", type=Path)
+    parser.add_argument("checkpoint", type=Path)
+    parser.add_argument("commit")
+    parser.add_argument("--compose", choices=["docker-compose", "docker compose"])
+    parser.add_argument("--warmup-seconds", type=int, default=150)
+    parser.add_argument("--design", choices=["required", "existing-fault"], default="required")
+    parser.add_argument("--destination", choices=["permanent", "relay"], default="permanent")
+    args = parser.parse_args()
+    require(re.fullmatch(r"maprelay-[0-9a-f]{16}", args.relay), "并行发布标识无效")
+    args.config = args.root / "branches" / (args.relay + ".conf")
+    if args.action == "start":
+        start(args)
+    elif args.action == "ready":
+        ready(args, "")
+    elif args.action == "check-relay":
+        probe(args.gateway, args.relay + "-", args.commit, args.design)
+    elif args.action == "rotate":
+        relay = args.destination == "relay"
+        expected = f"branches/{args.relay}.conf" if relay else "branches/_standalone.conf"
+        rotate(args.gateway, expected, args.commit, args.checkpoint, args.relay)
+    elif args.action == "verify":
+        verify_preserved(args.checkpoint)
+    elif args.action in ("pause-legacy", "resume-legacy"):
+        legacy_rollback(args, args.action == "pause-legacy")
+    else:
+        cleanup(args)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+        sys.exit("ERROR: " + (str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__))
