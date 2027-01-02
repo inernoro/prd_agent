@@ -1,3 +1,4 @@
+import { AgentOnboarding } from './AgentOnboarding';
 import { ContentLoading } from '@/components/skeletons/ContentLoading';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Bot, Check, Copy, Download, ExternalLink, GraduationCap, Loader2, Package, Rocket, ShieldCheck } from 'lucide-react';
@@ -47,6 +48,7 @@ export interface AgentProjectOption {
   id: string;
   name: string;
   slug: string;
+  githubRepoFullName?: string;
   branchCount?: number;
   runningBranchCount?: number;
   runningServiceCount?: number;
@@ -58,6 +60,7 @@ interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projects: AgentProjectOption[];
+  canManage?: boolean;
   projectsLoading?: boolean;
   projectsError?: string;
   onReloadProjects?: () => void;
@@ -75,7 +78,16 @@ const TABS: Array<{ key: TabKey; label: string; icon: typeof Bot; recommended?: 
   { key: 'marketplace', label: '海鲜市场', icon: ExternalLink },
 ];
 
-export function SkillDownloadDialog({ open, onOpenChange, projects, projectsLoading = false, projectsError = '', onReloadProjects, context }: Props): JSX.Element {
+export function SkillDownloadDialog(props: Props): JSX.Element | null {
+  const [tools, setTools] = useState(false);
+  useEffect(() => { if (!props.open) setTools(false); }, [props.open]);
+  if (!props.open) return null;
+  return tools
+    ? <AgentTools {...props} onBack={() => setTools(false)} />
+    : <AgentOnboarding key={props.context?.pagePath} {...props} onTools={() => setTools(true)} />;
+}
+
+function AgentTools({ onBack, open, onOpenChange, projects, projectsLoading = false, projectsError = '', onReloadProjects, context }: Props & { onBack: () => void }): JSX.Element {
   const [active, setActive] = useState<TabKey>('connect');
   const [starterRequested, setStarterRequested] = useState(false);
   const sourceContext = context || createAgentMissionContext('projects');
@@ -142,8 +154,7 @@ export function SkillDownloadDialog({ open, onOpenChange, projects, projectsLoad
     }
   };
   const chooseExistingTarget = (): void => {
-    const projectId = effectiveProjectId || projects[0]?.id;
-    if (!projectId) return;
+    const projectId = targetKind === 'existing' ? effectiveProjectId : '';
     handleMapSelection({ kind: 'project', projectId });
   };
   const chooseProject = (projectId: string): void => {
@@ -157,7 +168,8 @@ export function SkillDownloadDialog({ open, onOpenChange, projects, projectsLoad
         style={{ width: 'min(67.5rem, calc(100vw - 2rem))' }}
       >
         <DialogHeader>
-          <DialogTitle>接入 Agent</DialogTitle>
+          <DialogTitle>更多接入工具</DialogTitle>
+          <button type="button" className="self-start text-sm text-muted-foreground" onClick={onBack}>返回接入 Agent</button>
           <DialogDescription>
             选择项目和任务，复制短口令。Agent 会按需读取说明，并实际验证接入。
             已有项目权限会静默复用，只有缺少权限或明确提权时才需要批准。
@@ -212,7 +224,7 @@ export function SkillDownloadDialog({ open, onOpenChange, projects, projectsLoad
               className="h-9 w-full rounded-md border border-[hsl(var(--hairline))] bg-[hsl(var(--surface-base))] px-3 text-sm text-foreground"
             >
               {target.kind === 'existing' && !projects.some((project) => project.id === target.projectId) ? (
-                <option value={target.projectId}>当前项目暂不可用</option>
+                <option disabled value={target.projectId}>{target.projectId ? "当前项目暂不可用" : "请选择项目"}</option>
               ) : null}
               {projects.map((project) => (
                 <option key={project.id} value={project.id}>{project.name} ({project.slug})</option>

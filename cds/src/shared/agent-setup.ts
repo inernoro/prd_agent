@@ -8,7 +8,7 @@ export const AGENT_SETUP_PATH = '/api/agent/setup.md';
 export const AGENT_SETUP_MANIFEST_PATH = '/api/agent/setup.json';
 export const CDS_SKILL_KEYS = ['cds', 'cds-design', 'cds-build', 'cds-project-scan', 'cds-deploy-pipeline', 'cds-release', 'preview-url'] as const;
 export type CdsSkillKey = typeof CDS_SKILL_KEYS[number];
-export type CdsConnectTarget = { kind: 'existing'; projectId: string } | { kind: 'new' } | { kind: 'system' };
+export type CdsConnectTarget = { kind: 'repository'; projectId?: string } | { kind: 'existing'; projectId: string } | { kind: 'new' } | { kind: 'system' };
 
 export function isPublicAgentSetupRoute(method: string, path: string): boolean {
   return method === 'GET' && (path === AGENT_SETUP_PATH || path === AGENT_SETUP_MANIFEST_PATH);
@@ -17,7 +17,7 @@ export function isPublicAgentSetupRoute(method: string, path: string): boolean {
 export function buildAgentSetupUrl(origin: string, target: CdsConnectTarget, skills: readonly string[], mission?: AgentPageContextId): string {
   const url = new URL(AGENT_SETUP_PATH, origin);
   url.searchParams.set('target', target.kind);
-  if (target.kind === 'existing') url.searchParams.set('project', target.projectId);
+  if ((target.kind === 'existing' || target.kind === 'repository') && target.projectId) url.searchParams.set('project', target.projectId);
   url.searchParams.set('skills', [...new Set(skills)].join(','));
   if (mission) url.searchParams.set('mission', mission);
   return url.toString();
@@ -37,6 +37,7 @@ export function getAgentSetupDesignAccess(selection: AgentSetupSelection): 'publ
 }
 
 export function getAgentSetupMinCliVersion(selection: AgentSetupSelection): string {
+  if (selection.target.kind === 'repository') return '0.27.58';
   if (selection.mission === 'maintenance') return '0.27.4'; // Requires a verified log restoration receipt.
   if (selection.mission && ['system-observability', 'service-integration', 'agent-access'].includes(selection.mission)) return '0.27.2';
   // Only onboarding workflows require the local, redacted startup scan.
@@ -51,6 +52,11 @@ export function getAgentSetupMinCliVersion(selection: AgentSetupSelection): stri
 export function parseAgentSetupSelection(query: Record<string, unknown>): AgentSetupSelection | null {
   const kind = query.target ?? 'system';
   const project = query.project;
+  if (kind === 'repository') {
+    if (query.mission !== undefined || query.stage !== undefined || (query.skills !== undefined && query.skills !== 'cds')) return null;
+    if (project !== undefined && (typeof project !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(project))) return null;
+    return { target: { kind, ...(typeof project === 'string' ? { projectId: project } : {}) }, skills: ['cds'], stage: 'connect' };
+  }
   if (typeof kind !== 'string' || !['existing', 'new', 'system'].includes(kind)) return null;
   if (kind === 'existing' && (typeof project !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(project))) return null;
   if (kind !== 'existing' && project !== undefined) return null;

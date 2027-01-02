@@ -65,7 +65,10 @@ async function verifyPagedHistory() {
   const identityConnections = [{ id: 'connection', agentName: 'agent', deviceLabel: '设备', repository: 'repo',
     status: 'approved' as const, pollTokenHash: 'private-canary', createdAt: 't', expiresAt: 't',
     envelope: { ciphertext: 'private-canary', iv: 'x', tag: 'x' }, projectCollaboration: true as const,
-    extendDevice: { credentialId: 'user-0', keyId: 'k' } }];
+    extendDevice: { credentialId: 'user-0', keyId: 'k' } }, {
+      id: 'pinned', agentName: 'agent', repository: 'repo', projectHint: 'project-id', requireProjectId: true as const,
+      status: 'pending' as const, pollTokenHash: 'private-canary', createdAt: 't', expiresAt: 't',
+    }];
   try {
     await store.init();
     store.save({ ...emptyState(), acceptanceReports: reports, taskAccessRequests: tasks,
@@ -77,6 +80,7 @@ async function verifyPagedHistory() {
     expect(raw.accessRequests![0]).not.toHaveProperty('sourceCredentialId');
     expect(raw.accessRequests![0]).toHaveProperty('issuedKeyPlaintext', 'private-canary');
     expect(raw.identityConnections![0]).not.toHaveProperty('extendDevice');
+    expect(raw.identityConnections![1]).not.toHaveProperty('requireProjectId');
     expect(raw.userCredentials![0]).not.toHaveProperty('projectCollaboration');
     for (const page of handle.history.docs.values()) expect(page.body).not.toContain('private-canary');
     for (const key of ['acceptanceReports', 'taskAccessRequests', 'deviceBindings'] as const) {

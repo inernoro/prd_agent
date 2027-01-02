@@ -42,7 +42,8 @@ class WalkthroughTests(unittest.TestCase):
         }
 
     def test_source_time_and_burned_warning_survive_device_grouping(self):
-        plan = dict(source="自动录屏", opening=["发布失败", "手机先录", "电脑先播"],
+        plan = dict(source="自动录屏", cardSec=10, captionMode="burned",
+                    opening=["发布失败", "手机先录", "电脑先播"],
                     closing=["没有发布", "请查配置", "同步未验证"],
                     runs=[self.run_data(), self.run_data("b", "mobile", 8)])
         _, cues, chapters = prepare_walkthrough.build_timeline(plan)
@@ -110,7 +111,8 @@ class WalkthroughTests(unittest.TestCase):
 
     def test_maximum_card_lines_fit_full_width_fallback_fonts(self):
         # 同一字号的中文字体可能占满整个 em。长行须给两边留出空间，短标题保留原字号。
-        plan = dict(source="源" * 46, opening=["题" * 24, "文" * 32, "收" * 24],
+        plan = dict(source="源" * 46, cardSec=10, captionMode="burned",
+                    opening=["题" * 24, "文" * 32, "收" * 24],
                     closing=["短结论", "据" * 32, "法" * 32], runs=[self.run_data()])
         _, cues, _ = prepare_walkthrough.build_timeline(plan)
         ass, track = prepare_walkthrough.captions(plan, cues)
@@ -127,13 +129,96 @@ class WalkthroughTests(unittest.TestCase):
         run["steps"][0].update(action="问" * 30, actual="答" * 30, endSec=21, status="pass")
         run["steps"][0].pop("severity")
         run["steps"][0].pop("impact")
-        plan = dict(source="自动录屏", opening=["一"] * 3, closing=["二"] * 3, runs=[run])
+        plan = dict(source="自动录屏", captionMode="burned", opening=["一"] * 3, closing=["二"] * 3, runs=[run])
         _, cues, _ = prepare_walkthrough.build_timeline(plan)
         ass, _ = prepare_walkthrough.captions(plan, cues)
         for text, length in [("问" * 30, 30), ("答" * 30, 34)]:  # 结果含「通过」和两个空格
             row = next(row for row in ass.splitlines() if row.endswith(text))
             size = int(re.search(r"\\fs(\d+)", row)[1])
             self.assertEqual((1440 - 2 * 38) // length, size)
+
+    def test_v180_option_a_default_overlay_zero_card_full_bleed_dark_stage(self):
+        """v1.8.0 方案 A 默认：0 秒直开播、1440x900 深色满幅无 180px 绿顶栏、页面同步字幕 + mov_text 软字幕轨。"""
+        caps = prepare_video.detect_video_capabilities()
+        if not caps["available"]:
+            self.skipTest(f"ffmpeg unavailable: {caps['reason']}")
+        ffmpeg_bin = caps["ffmpeg"]
+        ffprobe_bin = caps["ffprobe"]
+        with tempfile.TemporaryDirectory(prefix="test-wt-opt-a-") as tmp:
+            tdir = pathlib.Path(tmp)
+            # 生成 4.5s 竖屏/偏窄源片（640x480）用于检验两侧补边为深色 0x0d1016 而非刺眼浅灰 0xe7e8e5
+            src = tdir / "src.mp4"
+            subprocess.run(
+                [
+                    ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i", "testsrc=size=640x480:rate=25",
+                    "-t", "4.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(src),
+                ],
+                check=True,
+            )
+            # 故意不传 opening/closing/cardSec/captionMode，验证方案 A 零配置直开播
+            plan = {
+                "source": "v1.8.0 方案 A 默认单测",
+                "runs": [
+                    {
+                        "file": str(src),
+                        "device": "desktop",
+                        "label": "满幅核验",
+                        "recordedAt": "2027-01-02T10:00:00+08:00",
+                        "startSec": 0.0,
+                        "steps": [
+                            {
+                                "actionSec": 1.0,
+                                "resultSec": 1.8,
+                                "endSec": 4.2,
+                                "action": "点击保存按钮提交修改",
+                                "actual": "顶部提示已保存且页面无报错",
+                                "status": "pass",
+                                "shotName": "01-save",
+                            }
+                        ],
+                    }
+                ],
+            }
+            out_mp4 = tdir / "opt_a.mp4"
+            prepare_walkthrough.render(plan, out_mp4)
+            self.assertTrue(out_mp4.is_file())
+            meta = json.loads(out_mp4.with_suffix(".meta.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta["captionMode"], "overlay")
+            self.assertFalse(meta["burnedIn"])
+            self.assertEqual(meta["cardSec"], 0.0)
+            self.assertEqual(meta["stageMatColor"], "0x0d1016")
+            self.assertEqual(meta["chapters"][0]["timeSec"], 0.0)
+            self.assertEqual(meta["subtitles"][0]["startSec"], 0.0)
+            self.assertEqual(meta["subtitles"][0]["phase"], "intent")
+            self.assertEqual(meta["subtitles"][1]["phase"], "verify")
+            # 1) 成片分辨率精确为 1440x900（无 180px 绿顶栏）
+            dims = subprocess.check_output(
+                [
+                    ffprobe_bin, "-v", "error", "-select_streams", "v:0",
+                    "-show_entries", "stream=width,height", "-of", "csv=p=0", str(out_mp4),
+                ],
+                text=True,
+            ).strip()
+            self.assertEqual(dims, "1440,900")
+            # 2) 左右留边像素亮度 < 40（深色舞台底 #0d1016，彻底告别 0xe7e8e5 浅灰刺眼白边）
+            left_edge = subprocess.check_output(
+                [
+                    ffmpeg_bin, "-nostdin", "-hide_banner", "-loglevel", "error",
+                    "-i", str(out_mp4), "-frames:v", "1",
+                    "-vf", "crop=40:40:4:4", "-f", "rawvideo", "-pix_fmt", "gray", "pipe:1",
+                ]
+            )
+            mean_luma = sum(left_edge) / len(left_edge)
+            self.assertLess(mean_luma, 40.0, f"expected dark stage mat (<40), got luma={mean_luma}")
+            # 3) 内嵌 mov_text 中文软字幕轨完整可提取
+            srt_out = subprocess.check_output(
+                [ffmpeg_bin, "-nostdin", "-v", "error", "-i", str(out_mp4), "-map", "0:s:0", "-f", "srt", "-"],
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertIn("点击保存按钮提交修改", srt_out)
+            self.assertIn("顶部提示已保存且页面无报错", srt_out)
 
     def test_burned_in_captions_keep_accessible_text_without_duplicate_overlay(self):
         with tempfile.TemporaryDirectory() as folder:

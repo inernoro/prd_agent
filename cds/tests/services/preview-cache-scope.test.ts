@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 import http, { type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http';
 import { Readable, Writable } from 'node:stream';
 import { finished } from 'node:stream/promises';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ProxyHandler } from '../../src/forwarder/proxy-handler.js';
 import { resolveRoute } from '../../src/forwarder/route-resolver.js';
 import { ForwarderRoutePublisher } from '../../src/services/forwarder-route-publisher.js';
 import { previewCacheScope } from '../../src/services/preview-cache-policy.js';
-import { ProxyService } from '../../src/services/proxy.js';
+import { readPreviewManifest } from '../../src/services/preview-cache-manifest.js';
+import { PreviewCacheSync } from '../../src/services/preview-cache-sync.js';
+import { resolveBranchUpstream, ProxyService } from '../../src/services/proxy.js';
 import type { StateService } from '../../src/services/state.js';
 import type { CdsConfig } from '../../src/types.js';
 
@@ -33,7 +35,7 @@ const b = rule('beta');
 afterEach(() => vi.restoreAllMocks());
 
 // Real routing, route publication/serialization and response streams. Only disk and HTTP transport are stubbed.
-function fixture(mode: string) {
+function fixture(mode: string, reader?: ConstructorParameters<typeof PreviewCacheSync>[1]) {
   const projects = ['alpha', 'beta'].map(id => ({
     id, slug: id, customEnv: { UNRELATED: 'never-copy-to-routes' } as Record<string, string>,
   }));
@@ -46,15 +48,18 @@ function fixture(mode: string) {
   })));
   const state = {
     getProjects: () => projects, getProject: (id: string) => projects.find(p => p.id === id),
+    getBranch: (id: string) => entries.find(e => e.id === id),
     getAllBranches: () => entries, findBranchByAlias: () => undefined, getBuildProfiles: () => [],
     getState: () => ({ branches: Object.fromEntries(entries.map(e => [e.id, e])) }),
-    getEffectiveProfilesForBranch: () => [{ id: 'web' }, { id: 'other', pathPrefixes: ['/other/'] }],
+    getEffectiveProfilesForBranch: () => [{ id: 'web', pathPrefixes: reader ? ['/'] : [] }, { id: 'other', pathPrefixes: ['/other/'] }],
   } as unknown as StateService;
   const rootDomains = ['alias.invalid', 'invalid'];
-  const publisher = new ForwarderRoutePublisher({ state, rootDomains, outputPath: 'unused' });
+  const sync = reader && new PreviewCacheSync(state, reader, vi.fn());
+  const publisher = new ForwarderRoutePublisher({ state, rootDomains, outputPath: 'unused', manifestLookup: sync?.lookup });
   vi.spyOn(publisher as unknown as { writeAtomic: () => void }, 'writeAtomic').mockImplementation(() => {});
-  const master = new ProxyService(state, { rootDomains } as CdsConfig);
+  const master = new ProxyService(state, { rootDomains } as CdsConfig, sync?.lookup);
   master.setResolveUpstream((_branch, profile) => profile === 'web' ? 'http://web.invalid:8100' : 'http://other.invalid:8200');
+  if (reader) master.setResolveUpstream((id, profile) => resolveBranchUpstream(state.getBranch(id), profile));
   const forwarder = new ProxyHandler();
   const transport = vi.spyOn(http, 'request');
   function publicAsset(url: string) {
@@ -95,10 +100,63 @@ function fixture(mode: string) {
     return { status: res.statusCode, body, cache: headers['cache-control'], mime: headers['content-type'],
       cdn: headers['cdn-cache-control'], profile: headers['x-cds-profile'] };
   }
-  return { projects, publisher, send, close: () => forwarder.destroy() };
+  return { projects, publisher, send, state, sync, close: () => forwarder.destroy() };
 }
 
 describe.each(['主代理', '独立转发器'])('%s 项目缓存范围', mode => {
+  it('接流 A → 候选失败 → 发布 B → 回滚 A → 单独撤回，根路径和默认路由同版', async ({ onTestFinished }) => {
+    const next = target.replace(sha(assets[0].body), sha('next'));
+    const urlsA = [target, assets[1].url];
+    const urlsB = [next, assets[2].url];
+    const reader = vi.fn(async (_rule, runtime) => ({
+      urls: runtime.hostPort === 8100 ? urlsA : urlsB, containerId: runtime.containerName,
+    }));
+    const { projects, state, sync, publisher, send, close } = fixture(mode, reader);
+    onTestFinished(close);
+    const { urls, ...route } = a;
+    const initial = JSON.stringify([{ ...route, manifest: { path: '/.out/manifest.json', key: 'digest' } }]);
+    const service = state.getBranch(a.branchId)!.services.web;
+    const first = { containerName: 'active', hostPort: 8100 };
+    const second = { containerName: 'candidate', hostPort: 8300 };
+    Object.assign(service, first);
+    projects[1].customEnv.CDS_PREVIEW_CACHE_RULES = JSON.stringify([b]);
+    const verify = async (expected: string[]) => {
+      publisher.publishNow();
+      const records = publisher.getPublishedRoutes(a.host).filter(r => r.profileId === 'web');
+      expect(records).toHaveLength(2);
+      expect(JSON.stringify(records)).not.toContain('manifest.json');
+      for (const r of records) expect(r.previewCache?.urls ?? []).toEqual(expected);
+      for (const url of [...urlsA, ...urlsB]) {
+        expect((await send(a.host, url)).cache, url).toBe(expected.includes(url) ? year : revalidate);
+      }
+      expect((await send(b.host)).cache).toBe(year);
+    };
+    await sync!.reconcile();
+    await verify([]);
+    projects[0].customEnv.CDS_PREVIEW_CACHE_RULES = initial;
+    await sync!.reconcile();
+    await verify(urlsA);
+    expect((await send(a.host, target, 'GET', undefined, { authorization: 'fixture' })).cache).not.toContain('immutable');
+    expect((await send(a.host, target, 'GET', undefined, {}, { 'set-cookie': ['fixture'] })).cache).not.toContain('immutable');
+    expect((await send(a.host, target, 'POST')).cache).toBe(revalidate);
+    Object.assign(service, { status: 'error', servingRuntime: first, pendingRuntime: second });
+    await sync!.reconcile();
+    await verify(urlsA);
+    service.status = 'running';
+    service.servingRuntime = second;
+    await verify([]);
+    await sync!.reconcile();
+    await verify(urlsB);
+    service.servingRuntime = first;
+    await sync!.reconcile();
+    await verify(urlsA);
+    expect(projects[0].customEnv.CDS_PREVIEW_CACHE_RULES).toBe(initial);
+    delete projects[0].customEnv.CDS_PREVIEW_CACHE_RULES;
+    await sync!.reconcile();
+    await verify([]);
+    expect(reader).toHaveBeenCalledTimes(4);
+  });
+
   it('带有效端口的 Host 与已发布的主机名一致，别名和异常端口不放宽', async ({ onTestFinished }) => {
     const { projects, publisher, send, close } = fixture(mode);
     onTestFinished(close);
@@ -184,10 +242,27 @@ describe.each(['主代理', '独立转发器'])('%s 项目缓存范围', mode =>
     expect(publisher.publishNow()).toBe(false);
   });
 
-  it('5 JS、16 CSS、2 SVG 各九种 GET，保留状态、类型、正文及源站限制', async ({ onTestFinished }) => {
-    const { projects, publisher, send, close } = fixture(mode);
+  it.each(['手工', '自动'])('%s清单 5 JS、16 CSS、2 SVG 各九种 GET，保留状态、类型、正文及源站限制', async kind => {
+    const auto = kind === '自动';
+    const { urls, ...route } = a;
+    const manifest = { path: '/.public/list.json', key: assets[1].key, overrides: { [assets[0].file]: assets[0].key } };
+    const files = Object.fromEntries(assets.map(x => [x.file, {
+      file: x.file.slice(1), mime: x.mime, sha256: sha(x.body), bytes: Buffer.byteLength(x.body),
+    }]));
+    const docker = async (args: string[]) => {
+      if (args[0] === 'container') return JSON.stringify([sha('runtime'), '/active', true, 'now', {
+        'cds.project.id': a.projectId, 'cds.branch.id': a.branchId, 'cds.profile.id': a.profileId,
+      }, { '80/tcp': [{ HostIp: '127.0.0.1', HostPort: '8100' }] }]);
+      if (args[2] === 'cat') return JSON.stringify({ files: { ...files, '/index.html': { mime: 'text/html' } } });
+      return assets.map(x => (args[2] === 'wc' ? Buffer.byteLength(x.body) : sha(x.body)) + '  /.public' + x.file).join('\n');
+    };
+    const { projects, publisher, send, close, state, sync } = fixture(mode, auto
+      ? (rule, runtime) => readPreviewManifest(rule, runtime, 'local', docker) : undefined);
     onTestFinished(close);
-    projects[0].customEnv.CDS_PREVIEW_CACHE_RULES = JSON.stringify([rule('alpha', assets.map(x => x.url))]);
+    state.getBranch(a.branchId)!.services.web.containerName = 'active';
+    projects[0].customEnv.CDS_PREVIEW_CACHE_RULES = JSON.stringify([auto
+      ? { ...route, manifest } : rule('alpha', assets.map(x => x.url))]);
+    await sync?.reconcile();
     expect(publisher.publishNow()).toBe(true);
     const counts = { immutable: 0, noStore: 0, conflict: 0 };
     for (const { file, url, key, body, mime } of assets) {

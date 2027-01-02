@@ -10,7 +10,7 @@ import type { StateService } from '../../src/services/state.js';
 import type { IdentityConnection, UserCredential, AgentKey } from '../../src/types.js';
 
 describe('device confirmation for an existing project member', () => {
-  it.each(['device-code', 'local', 'isAdministrator', 'isSystemOwner'] as const)('requires a personal session and existing project grant in %s mode', async mode => {
+  it.each(['device-code', 'multiple', 'local', 'isAdministrator', 'isSystemOwner'] as const)('requires a personal session and existing project grant in %s mode', async mode => {
     const origin = new URL('https://cds.example.test');
     const auth = new AuthService({ store: new MemoryAuthStore(), github: null, config: {} });
     const member = await auth.createLocalUser({ username: 'fixture-member', password: 'test-member-password' });
@@ -33,9 +33,10 @@ describe('device confirmation for an existing project member', () => {
     const grants: Array<{ principalId: string; projectId: string; revokedAt?: string }> = admin ? [] : [{ principalId: principal.id, projectId: project.id }];
     const principals = admin ? [] : [principal];
     const recovery: Record<string, unknown> = {};
+    const projects = [project];
     const state = {
-      getProjects: () => [project],
-      getProject: () => project,
+      getProjects: () => projects,
+      getProject: (id: string) => projects.find(p => p.id === id),
       getIdentityConnections: () => connections,
       addIdentityConnection: (value: IdentityConnection) => connections.push(value),
       updateIdentityConnection: (id: string, updates: Partial<IdentityConnection>) => Object.assign(connections.find(row => row.id === id)!, updates),
@@ -163,6 +164,33 @@ describe('device confirmation for an existing project member', () => {
       expect((await request(confirmPath, { code: confirmationCode }, { ...memberHeaders, Origin: 'https://preview.example.test' })).status).toBe(403);
       expect((await request(confirmPath, { code: pollToken }, memberHeaders)).status).toBe(403);
       expect((await request(confirmPath, { code: confirmationCode }, { 'x-test-session': 'outsider' })).status).toBe(403);
+      if (mode === 'multiple') {
+        const second = { ...project, id: 'second', name: 'Second', slug: 'duplicate' };
+        projects.push(second, { ...project, id: 'hidden' },
+          { ...project, id: 'fork', gitRepoUrl: 'https://github.com/other/one.git' });
+        grants.push({ principalId: principal.id, projectId: 'fork' });
+        const review = (projectId?: string, approve = false) => request(confirmPath,
+          { code: confirmationCode, accountId: member.id, projectId, approve }, memberHeaders);
+        expect((await review()).json.projectId).toBe(project.id);
+        grants.push({ principalId: principal.id, projectId: second.id });
+        expect((await review()).json.choices.map((item: { id: string }) => item.id)).toEqual([project.id, second.id]);
+        expect((await review('hidden')).status).toBe(403);
+        expect((await review('fork')).status).toBe(403);
+        expect((await review('second')).json.projectId).toBe(second.id);
+        const pinned = await request('/api/identity-connections', {
+          repository: project.gitRepoUrl, projectId: second.slug, requireProjectId: true, selfService: true,
+        });
+        expect(pinned.status).toBe(201);
+        const strict = '/api/identity/connections/' + pinned.json.requestId + '/self-confirm';
+        expect((await request(strict, { code: pinned.json.confirmationCode }, memberHeaders)).status).toBe(403);
+        grants.at(-1)!.revokedAt = new Date().toISOString();
+        expect((await review('second', true)).status).toBe(403);
+        expect(connections[0].status).toBe('pending');
+        expect(keys).toHaveLength(0);
+        expect((await review(project.id, true)).status).toBe(200);
+        expect(connections[0].projectId).toBe(project.id);
+        return;
+      }
       const review = await request(confirmPath, { code: confirmationCode }, memberHeaders);
       expect(review.json).toMatchObject({ accountId: member.id, projectId: project.id });
       expect(connections[0].status).toBe('pending');

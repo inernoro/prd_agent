@@ -103,6 +103,9 @@ class SetupCheckTests(unittest.TestCase):
                     return
                 status = 200
                 if self.path in ("/api/agent/setup.json", FRESH_SETUP):
+                    if getattr(test, "member_device", False) and self.headers.get("X-AI-Access-Key"):
+                        self.respond(403, {"error": "device_key_scope"})
+                        return
                     body = {"version": "cds-agent-setup.v1", "cliVersion": test.version,
                             "minCliVersion": test.minimum_version}
                 elif self.path == DESIGN_SETUP:
@@ -142,7 +145,7 @@ class SetupCheckTests(unittest.TestCase):
                         body = {"status": "approved", "authorizationKey": DESIGN_APPROVAL_KEYS[access], "designAccess": access}
                 elif self.path == "/api/projects/proj-a":
                     status = test.project_status
-                    body = {"project": {"id": test.returned_project}, "secret": SECRET}
+                    body = {"project": {"id": test.returned_project, "gitRepoUrl": getattr(test, "repository", "")}, "secret": SECRET}
                     if test.project_collaboration is not None:
                         body["project"]["agentKeyCollaboration"] = test.project_collaboration
                     if test.project_error:
@@ -182,6 +185,91 @@ class SetupCheckTests(unittest.TestCase):
         self.credentials = self.root / ".cds/credentials.json"
         self.credentials.parent.mkdir()
         self.credentials.write_text(json.dumps({"host": self.host, "projectId": "proj-a", "projectKey": SECRET}))
+
+    def cloud(self, *args, **overrides):
+        if self.credentials.exists():
+            self.credentials.unlink()
+            subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+            subprocess.run(["git", "remote", "add", "origin", "git@github.com:Org/Example.git"], cwd=self.root, check=True)
+        settings = {"CDS_HOST": self.host, "CDS_PROJECT_KEY": SECRET, "HOME": str(self.root / "home"),
+                    "CDSCLI_NO_AUTO_UPDATE": "1", **overrides}
+        self.requests.clear()
+        result, data = self.run_cli("setup-check", *args, credential_env=settings)
+        self.assertNotIn(SECRET, result.stdout + result.stderr)
+        self.assertFalse(self.credentials.exists())
+        return data["data"]
+
+    def test_member_device_reads_public_manifest_without_sending_a_device_key(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(["git", "remote", "add", "origin", "git@github.com:Org/Example.git"], cwd=self.root, check=True)
+        self.repository = "https://github.com/org/example"
+        self.member_device = True
+        args = ("--project", "proj-a", "--verify-repository")
+        result, payload = self.run_check(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(payload["data"]["connected"])
+        self.assertEqual(self.requests[0], ("/api/agent/setup.json", None))
+        self.assertEqual([path for path, key in self.requests if key == SECRET],
+                         ["/api/credentials/self-check", "/api/projects/proj-a"])
+        self.project_status = 403
+        self.assert_failure("access_denied", *args)
+
+    def test_two_variable_cloud_uses_only_bound_project_and_full_repository(self):
+        self.repository = "https://github.com/org/example"
+        data = self.cloud(AI_ACCESS_KEY="unused")
+        self.assertTrue(data["connected"])
+        self.assertEqual(data["projectId"], "proj-a")
+        self.assertEqual([c["stage"] for c in data["checks"]][-2:], ["repository", "access"])
+        self.assertEqual(self.requests[0], ("/api/agent/setup.json", None))
+        self.assertEqual([p for p, key in self.requests if key == SECRET],
+                         ["/api/credentials/self-check", "/api/projects/proj-a"])
+        for repo in ["https://github.com/other/example", "git@mirror.example:Org/Example.git",
+                     "https://github.com/org/example-fork", "file:///org/example", ""]:
+            self.repository = repo
+            self.assertFalse(self.cloud()["connected"])
+        self.repository = "https://github.com/org/example"
+        self.returned_project = "other"
+        self.assertEqual(self.cloud()["checks"][-1]["reason"], "target_mismatch")
+        self.returned_project = "proj-a"
+        self.project_status = 403
+        self.assertEqual(self.cloud()["checks"][-1]["reason"], "access_denied")
+
+    def test_cloud_rotation_respects_existing_target_without_loading_a_personal_key(self):
+        self.repository = "https://github.com/org/example.git"
+        self.assertTrue(self.cloud()["connected"])
+        home = self.root / "home" / ".cds"
+        pointer = home / "workspaces" / (hashlib.sha256(os.fsencode(self.root.resolve())).hexdigest() + ".json")
+        pointer.parent.mkdir(parents=True, exist_ok=True)
+        record = dict(host=self.host, repository="github.com/org/example", projectId="proj-a", principalId="human:previous")
+        pointer.write_text(json.dumps(record))
+        self.assertTrue(self.cloud()["connected"])
+        self.assertEqual(json.loads(pointer.read_text()), record)
+        self.assertFalse((home / "user-credentials.json").exists())
+        pointer.write_text(json.dumps({**record, "projectId": "different"}))
+        self.assertEqual(self.cloud()["checks"][-1]["reason"], "project_mismatch")
+        self.assertFalse(any(path.startswith("/api/projects/") for path, _ in self.requests))
+        pointer.write_text(json.dumps({**record, "host": "https://another.example"}))
+        self.requests.clear()
+        child, _ = self.run_cli("setup-check", credential_env=dict(HOME=str(home.parent),
+            CDS_HOST=self.host, CDS_PROJECT_KEY=SECRET, CDSCLI_NO_AUTO_UPDATE="1"))
+        self.assertNotEqual(child.returncode, 0)
+        self.assertEqual(self.requests, [])
+
+    def test_implicit_setup_never_falls_back_or_guesses(self):
+        for settings in (dict(CDS_HOST=""), dict(CDS_PROJECT_KEY="", AI_ACCESS_KEY="unused"),
+                         dict(CDS_PROJECT_KEY="not-project"), dict(CDS_PROJECT_KEY="", CDSKEY=SECRET)):
+            self.assertFalse(self.cloud(**settings)["connected"])
+            self.assertEqual(self.requests, [])
+        for state in ("expired", "revoked"):
+            self.status = state
+            self.assertEqual(self.cloud()["checks"][-1]["reason"], state)
+            self.assertEqual(len(self.requests), 2)
+        self.status = "active"
+        self.assertEqual(self.cloud(CDS_PROJECT_ID="another")["checks"][-1]["reason"], "project_mismatch")
+        for field, value in [("projectId", ""), ("projectId", "bad/path"), ("kind", "static")]:
+            self.identity_metadata = {field: value}
+            self.assertEqual(self.cloud()["checks"][-1]["reason"], "unbound_project_key")
+            self.assertEqual(len(self.requests), 2)
 
     def tearDown(self):
         self.server.shutdown()

@@ -251,7 +251,8 @@ def test_mixed_branch_keeps_regular_project_routing(tmp_path, monkeypatch):
     ]
 
 
-def test_preview_url_revalidates_cds_self_even_with_project_scoped_credentials(tmp_path, monkeypatch):
+@pytest.mark.parametrize("bootstrap", ["", "cdsg_global-key"])
+def test_preview_url_revalidates_cds_self_even_with_project_scoped_credentials(tmp_path, monkeypatch, bootstrap):
     """业务项目凭据不能让 CDS-only 分支返回业务项目的同名预览。"""
     cds_dir = tmp_path / "cds"
     cds_dir.mkdir()
@@ -266,7 +267,7 @@ def test_preview_url_revalidates_cds_self_even_with_project_scoped_credentials(t
     )
     monkeypatch.setenv("CDS_PROJECT_ID", "prd-agent-project-id")
     monkeypatch.setenv("CDS_PROJECT_KEY", "cdsp_business-project")
-    monkeypatch.setitem(cdscli._EXPLICIT_CREDENTIAL_ENV, "AI_ACCESS_KEY", "")
+    monkeypatch.setitem(cdscli._EXPLICIT_CREDENTIAL_ENV, "AI_ACCESS_KEY", bootstrap)
     monkeypatch.setattr(
         cdscli.subprocess,
         "check_output",
@@ -351,7 +352,8 @@ def test_preview_url_uses_explicit_global_key_to_resolve_cds_self(tmp_path, monk
         lambda _root: ["cds/src/server.ts"],
     )
     monkeypatch.setenv("CDS_PROJECT_ID", "prd-agent-project-id")
-    monkeypatch.setenv("CDS_PROJECT_KEY", "cdsp_business-project")
+    # A maintenance identity is eligible only when no project key is active.
+    monkeypatch.delenv("CDS_PROJECT_KEY", raising=False)
     monkeypatch.setitem(cdscli._EXPLICIT_CREDENTIAL_ENV, "AI_ACCESS_KEY", "cdsg_global-key")
     monkeypatch.setattr(
         cdscli.subprocess,

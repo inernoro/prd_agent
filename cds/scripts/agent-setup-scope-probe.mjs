@@ -17,6 +17,7 @@ try {
   for (const width of [1440, 390]) {
     const context = await browser.newContext({ viewport: { width, height: 900 }, permissions: ['clipboard-read', 'clipboard-write'] });
     context.setDefaultTimeout(15000);
+    context.setDefaultNavigationTimeout(60000);
     const errors = [];
     const page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
@@ -24,11 +25,28 @@ try {
     let failedRequests = 0;
     let anonymousAuth = false;
     const releaseProjects = [];
+    let issued = 0;
+    let read = false;
+    const sample = 'cdsp_' + 'fixture'.repeat(5);
     let projectRequestStarted;
     await context.route('**/api/**', async route => {
       const pathname = new URL(route.request().url()).pathname;
       if (pathname === '/api/auth/status' && anonymousAuth) {
         await route.fulfill({ json: { authenticated: false, enabled: true } });
+        return;
+      }
+      if (pathname === `/api/projects/${FIXTURE_PROJECT_ID}/agent-keys`) {
+        if (route.request().method() === 'POST') {
+          issued++;
+          assert.equal(route.request().postDataJSON().projectAccess, 'rw');
+          await route.fulfill({ status: 201, json: { keyId: 'issued', plaintext: sample } });
+        } else {
+          const setupRead = { environment: 'cloud', at: new Date().toISOString() };
+          await route.fulfill({ json: { canIssueRestrictedPermissions: true, keys: [
+            { id: 'older', label: '旧工作区', usable: true, setupRead },
+            ...(issued ? [{ id: 'issued', label: '新工作区', usable: true, setupRead: read ? setupRead : undefined }] : []),
+          ] } });
+        }
         return;
       }
       if (pathname === '/api/projects') {
@@ -42,17 +60,17 @@ try {
           return;
         }
         const projects = projectMode === 'empty' ? [] : [
-          ...resolveFixture(pathname).projects,
+          ...resolveFixture(pathname).projects.map(p => ({ ...p, githubRepoFullName: 'fixture/workspace' })),
           { id: 'cds-self', name: 'CDS Self', slug: 'cds-self' },
         ];
-        await route.fulfill({ json: { projects } });
+        await route.fulfill({ json: { projects, canManageProjects: true } });
         return;
       }
       await route.fulfill(isEventStream(pathname)
         ? { contentType: 'text/event-stream', body: ': fixture\n\n' }
         : { json: resolveFixture(pathname) ?? {} });
     });
-    const openEntry = async () => {
+    const openEntry = async (tools = true) => {
       if (width < 640) {
         await page.getByRole('button', { name: '打开导航菜单', exact: true }).click();
         await page.locator('.cds-mobile-drawer-panel').getByRole('button', { name: '接入 Agent', exact: true }).click();
@@ -61,6 +79,7 @@ try {
       }
       const dialog = page.getByRole('dialog');
       await dialog.waitFor();
+      if (tools) await dialog.getByRole('button', { name: '更多工具', exact: true }).click();
       return dialog;
     };
     const open = async url => {
@@ -84,7 +103,61 @@ try {
       if (evidenceDir) await page.screenshot({ path: path.join(evidenceDir, `${name}-${width}.png`) });
     };
 
-    let dialog = await open('/cds-settings#auth');
+    await page.goto(server.url + '/project-list', { waitUntil: 'domcontentloaded' });
+    let dialog = await openEntry(false);
+    const action = name => dialog.getByRole('button', { name, exact: true });
+    await action('复制接入指令').click();
+    const promptUrl = async () => new URL((await page.evaluate(() => navigator.clipboard.readText())).match(/https?:\/\/[^，\s]+/)[0]);
+    const automatic = await promptUrl();
+    assert.equal(automatic.searchParams.get('target'), 'repository');
+    assert.equal(automatic.searchParams.has('project'), false);
+    await action('云端开发').click();
+    assert.equal(await action('生成并复制').count(), 0);
+    await action('本地开发').click();
+    await checkLayout('repository');
+    await action('审批方式').click();
+    await action('返回接入').last().click();
+    await page.keyboard.press('Escape');
+    await page.goto(server.url + `/branches/${FIXTURE_PROJECT_ID}`, { waitUntil: 'domcontentloaded' });
+    dialog = await openEntry(false);
+    await action('复制接入指令').click();
+    assert.equal((await promptUrl()).searchParams.get('project'), FIXTURE_PROJECT_ID);
+    await action('云端开发').click();
+    await action('生成并复制').waitFor();
+    await action('云端开发').click();
+    await checkLayout('cloud');
+    assert.equal(issued, 0);
+    // A denied clipboard write must not re-issue the key on retry or insert it in HTML.
+    await page.evaluate(() => {
+      const clipboard = navigator.clipboard;
+      Object.defineProperty(clipboard, 'writeText', { configurable: true, value: () => Promise.reject(new Error('denied')) });
+    });
+    await action('生成并复制').click();
+    await action('重试复制').waitFor();
+    assert.equal(issued, 1);
+    assert.equal((await dialog.innerHTML()).includes(sample), false);
+    await page.evaluate(() => { delete navigator.clipboard.writeText; });
+    await action('重试复制').click();
+    await action('已复制').waitFor();
+    assert.equal(issued, 1);
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText().then(t => t.startsWith('cdsp_'))), true);
+    assert.equal((await dialog.innerHTML()).includes(sample), false);
+    await action('查看接入状态').click();
+    await dialog.getByText('等待项目读取回执').waitFor();
+    await dialog.getByText(/旧工作区/).waitFor();
+    read = true;
+    await action('刷新状态').click();
+    await dialog.getByText('已读取目标项目').waitFor();
+    assert.equal(issued, 1);
+    console.log(`PASS ${width}: repository selection, page scope, cloud issue and matching read receipt`);
+    await page.keyboard.press('Escape');
+    await page.goto(server.url + '/branches/not-visible', { waitUntil: 'domcontentloaded' });
+    dialog = await openEntry(false);
+    await dialog.getByText('目标项目不可用').waitFor();
+    assert.equal(await action('复制接入指令').isEnabled(), false);
+    await page.keyboard.press('Escape');
+
+    dialog = await open('/cds-settings#auth');
     let url = await copyPrompt(dialog);
     assert.equal(url.searchParams.get('target'), 'system');
     assert.equal(url.searchParams.has('project'), false);
@@ -158,6 +231,7 @@ try {
     await page.goto(server.url + '/', { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: '接入 Agent', exact: true }).click();
     dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: '更多工具', exact: true }).click();
     url = await copyPrompt(dialog);
     assert.equal(url.searchParams.get('target'), 'new');
     console.log(`PASS ${width}: signed-out discovery still allows first project approval flow`);

@@ -2,12 +2,12 @@
 name: create-visual-test-to-kb
 description: "用于执行 /验收、/视觉验收、/video-check、视频验收、实走录屏与重剪、页面或功能验收、回归验收、视觉测试、功能交付收尾中的正式验收、验收报告纠偏与归档（create visual test）。先做验收设计和场景编排，真人路径取证，按 ZZ 照做风标准生成，经准入、CDS 项目归档和线上打开验证后交付可达深链。只列人工清单、代码审查或离线诊断不构成正式验收。先电脑后手机，按实际时间和原速呈现操作、结果与问题等级，复核压缩后的播放器、字幕和页面文字是否清晰。"
 metadata:
-  version: 1.7.1
+  version: 1.8.0
 ---
 
 # 验收归档 v2 — 统一视觉验收全流水线
 
-> **版本**：v1.7.1 | **状态**：已落地 | **触发**：`/验收`、`/视觉验收`、"视觉验收"、"验收"、"视觉测试"、"实走录屏"、"视频验收"、`/video-check`、"验收归档"、"create visual test"
+> **版本**：v1.8.0 | **状态**：已落地 | **触发**：`/验收`、`/视觉验收`、"视觉验收"、"验收"、"视觉测试"、"实走录屏"、"视频验收"、`/video-check`、"验收归档"、"create visual test"
 
 > 一条不可分的流水线:**标准定义测什么/怎么截/怎么命名 → 模拟人类浏览器取证 → 证据落 CDS 验收中心出直达深链**。
 > 主纲在此,完整规则按需加载(见下"按需文件")。规则 SSOT 先读仓库 `doc/`,外部技能包才读 `references/rules/`;`reference/standard-v2.md` 是执行协议和准入下限,同样必读。
@@ -55,7 +55,7 @@ metadata:
    - 键盘或原生操作用 `await withActionCue(page, '按 Escape 取消', () => page.keyboard.press('Escape'))`，必须传回调。等弹窗消失并验证焦点后用 `stepShot` 写“弹窗已关闭，焦点回到创建快照”。不要先操作再用结果截图讲操作，提示里不得包含输入值或凭据。
    - 若正文在 iframe 内，传给 `shot` 的 `frameSelector` 指向当前唯一可见的正文 iframe，`expectText` 填完整原句。分别核对内外层错误和目标处遮挡，保留正文最小字数限制。不要把工具栏文字当作发布或撤回的证明。
    - 每场结束先用 `await finalizeVideo(page, ctx, outDir + '/desktop', 'walkthrough', { transcode: false })` 保存原片和时间轴。手机另用 `const {ctx: mCtx, page: mPage} = await createMobileContext(browser, cfg, { recordVideoDir: outDir + '/mobile' })`，从首页重走触控流程。L1 至少一张手机证据，L2 至少两张，分别覆盖入口或操作与结果。用 `await finalizeVideo(mPage, mCtx, outDir + '/mobile', 'walkthrough', { transcode: false })` 收尾。多个独立场次各用新目录。统一 `writeManifest(outDir, { target: '验收目标名称' })` 后再关闭浏览器。
-   - `python3 "<SKILL_DIR>/scripts/prepare_walkthrough.py" --plan "<outDir>/plan.json" --output "<outDir>/demo.mp4"`（默认维持原速稳定输出，不改动既有节奏；如需缩短开场卡片可传 `--card-sec 3.5`，如需试验性开启超 1 秒闲置快进可显式传 `--accelerate-idle`）。有成片时第三步追加 `--video "<outDir>/demo.mp4" --video-note "<范围、实测速率和未验项>"`，保留同名 `.meta.json`。未能录制或编码时如实说明缺口。
+   - `python3 "<SKILL_DIR>/scripts/prepare_walkthrough.py" --plan "<outDir>/plan.json" --output "<outDir>/demo.mp4"`（v1.8.0 方案 A 默认：`1440x900` 深色舞台满幅无白边、0 秒直开播无死静止首尾卡、页面轻浮同步字幕 + MP4 内嵌 `mov_text` 软字幕轨，原速稳定输出；仅离线裸片需画内硬顶栏时显式传 `--caption-mode burned --card-sec 2`，如需试验性开启超 1 秒闲置快进显式传 `--accelerate-idle`；桌面端默认保留完整视口，禁止随手 `crop` 硬裁弹窗或按钮）。有成片时第三步追加 `--video "<outDir>/demo.mp4" --video-note "<范围、实测速率和未验项>"`，保留同名 `.meta.json`。未能录制或编码时如实说明缺口。
 2. **第二步：软件一键生成零断链 Markdown 报告（`scaffold_report_md.py`）**
    用软件从 `manifest.json`（及同目录 `result.json`）自动装配全部章节、图号锚点、一页结论、移动端七要素与缺陷分级算式：
    ```bash

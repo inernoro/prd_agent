@@ -1,6 +1,7 @@
 using PrdAgent.Core.Security;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
@@ -29,6 +30,7 @@ public sealed class ChatAgentService : IChatAgentService
     private readonly IChatAgentOneOffRunRegistry _oneOffRuns;
     private readonly IOptionsMonitor<ChatAgentOptions> _options;
     private readonly ILogger<ChatAgentService> _logger;
+    private readonly string? _releaseRelayId;
 
     public ChatAgentService(
         MongoDbContext db,
@@ -38,7 +40,8 @@ public sealed class ChatAgentService : IChatAgentService
         IChatAgentOneOffRunRegistry oneOffRuns,
         IOptionsMonitor<ChatAgentOptions> options,
         ILogger<ChatAgentService> logger,
-        PrdAgent.Core.Interfaces.ITaskExecutionCoordinator? taskExecutions = null)
+        PrdAgent.Core.Interfaces.ITaskExecutionCoordinator? taskExecutions = null,
+        IConfiguration? configuration = null)
     {
         _taskExecutions = taskExecutions;
         _db = db;
@@ -48,6 +51,7 @@ public sealed class ChatAgentService : IChatAgentService
         _oneOffRuns = oneOffRuns;
         _options = options;
         _logger = logger;
+        _releaseRelayId = configuration?["Deployment:ReleaseRelayId"];
     }
 
     // ──────────────────────────────────────────────────────────────
@@ -189,9 +193,27 @@ public sealed class ChatAgentService : IChatAgentService
             : View(m)).ToList();
     }
 
+    // 仅临时组回滚到旧镜像时暂停接单。登记后复核闸门，消除检查与写库之间的空隙。
+    // 标记只覆盖接单，入队后的长任务由 RunningTurnId 保护。
+    internal static async Task<FileStream> BeginRelayClaimAsync(string temp, CancellationToken ct)
+    {
+        var gate = Path.Combine(temp, "map-restore-pending");
+        bool Paused() => File.Exists(gate) && File.GetLastWriteTimeUtc(gate) > DateTime.UtcNow.AddMinutes(-30);
+        while (true)
+        {
+            while (Paused()) await Task.Delay(200, ct);
+            var claim = new FileStream(Path.Combine(temp, $"map-claim-{Guid.NewGuid():N}"),
+                FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+            if (!Paused()) return claim;
+            claim.Dispose();
+        }
+    }
+
     public async Task<ChatAgentTurnAccepted> SendMessageAsync(
         string userId, string sessionId, string content, CancellationToken ct)
     {
+        using var admission = string.IsNullOrEmpty(_releaseRelayId)
+            ? null : await BeginRelayClaimAsync(Path.GetTempPath(), ct);
         var session = await LoadOwnedAsync(userId, sessionId, ct)
                       ?? throw new InvalidOperationException("会话不存在");
 
@@ -233,6 +255,11 @@ public sealed class ChatAgentService : IChatAgentService
         var titleUpdate = Builders<ChatAgentSession>.Update
             .Set(s => s.RunningTurnId, turnId)
             .Set(s => s.UpdatedAt, DateTime.UtcNow);
+        // 与占用轮次在同一条原子更新里写入，排空不会把新组刚接到的对话算给旧组。
+        if (scope == null)
+            titleUpdate = string.IsNullOrEmpty(_releaseRelayId)
+                ? titleUpdate.Unset(s => s.RunningTurnRelayId)
+                : titleUpdate.Set(s => s.RunningTurnRelayId, _releaseRelayId);
         if (session.Title == "新会话")
         {
             var title = trimmed.Length > _options.CurrentValue.TitleLength
@@ -807,6 +834,7 @@ public sealed class ChatAgentService : IChatAgentService
             & Builders<ChatAgentSession>.Filter.Eq(s => s.RunningTurnId, turnId),
             Builders<ChatAgentSession>.Update
                 .Set(s => s.RunningTurnId, (string?)null)
+                .Unset(s => s.RunningTurnRelayId)
                 .Set(s => s.RunningTurnStartSeq, (long?)null)
                 .Set(s => s.UpdatedAt, DateTime.UtcNow),
             cancellationToken: ct);

@@ -4758,6 +4758,8 @@ export interface AgentKey extends ProjectAgentKeyPermissions, KeyNotificationMet
  * pollToken 轮询取走一次;取走后明文清空、deliveredAt 落时间戳(一次性交付)。
  */
 interface ConnectionBinding {
+  /** A current page supplies a concrete id, never a slug fallback. */
+  requireProjectId?: true;
   deviceLabel?: string;
   projectCollaboration?: true;
   /** 仅扩展已确认的原连接，不再签发凭据。 */

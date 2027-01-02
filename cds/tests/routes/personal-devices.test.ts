@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -84,6 +84,9 @@ describe('personal device management', () => {
   });
 
   it('returns only the signed-in member’s devices and minimal IDs for lost access', async () => {
+    expect(state.recordProjectSetupRead('one', 'primary', 'local')).toBe(true);
+    expect(state.recordProjectSetupRead('two', 'expired', 'local')).toBe(false);
+    expect(state.recordProjectSetupRead('one', 'not-mine', 'cloud')).toBe(true);
     const result = await send(path + '?accountId=other');
     expect(result.status).toBe(200);
     expect(result.cache).toContain('no-store');
@@ -91,11 +94,28 @@ describe('personal device management', () => {
     expect(result.body.rows[0]).toMatchObject({ principal: { id: 'human:member' },
       grants: [{ projectId: 'one', projectName: '本人项目' }],
       activeCredentials: [{ id: mine, label: '本机', lastUsedAt: later, downstream: [
-        { ...targets[0], projectName: '本人项目' }, { ...targets[1], projectName: 'two' },
+        { ...targets[0], projectName: '本人项目', setupRead: { environment: 'local' } }, { ...targets[1], projectName: 'two' },
       ] }] });
-    expect(JSON.stringify(result.body)).not.toMatch(/private-|授权已收回的内部名称|other|别人的机器|not-mine/);
+    expect(JSON.stringify(result.body)).not.toMatch(/private-|授权已收回的内部名称|other|别人的机器|not-mine|cloud/);
     expect((await send('/api/identity/overview')).status).toBe(403);
     expect((await send('/api/identity/user-credentials/' + mine + '/revoke', {})).status).toBe(403);
+  });
+
+  it('expires temporary read receipts without changing or extending credentials', () => {
+    const key = state.getAgentKeys('one').find(k => k.id === 'primary')!;
+    const original = structuredClone(key);
+    expect(state.recordProjectSetupRead('one', key.id, 'local')).toBe(true);
+    expect(state.projectSetupRead('one', key)?.environment).toBe('local');
+    expect(state.projectSetupRead('two', key)).toBeUndefined();
+    expect(state.projectSetupRead('one', { ...key, revokedAt: later })).toBeUndefined();
+    const future = Date.now() + 24 * 60 * 60 * 1000 + 1;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(future);
+    try {
+      expect(state.projectSetupRead('one', key)).toBeUndefined();
+    } finally {
+      clock.mockRestore();
+    }
+    expect(key).toEqual(original);
   });
 
   it('requires a live local human session and a same-site request', async () => {

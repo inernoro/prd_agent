@@ -14,7 +14,7 @@ using Xunit;
 
 namespace PrdAgent.Api.Tests.Services;
 
-public class ApiLogQueriesTests
+public partial class ApiLogQueriesTests
 {
     [Fact]
     public void PreviewIsBoundedOnServerAndDetailPreservesLegacyCurl()

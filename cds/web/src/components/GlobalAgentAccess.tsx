@@ -14,11 +14,13 @@ const SkillDownloadDialog = lazy(() => import('@/components/SkillDownloadDialog'
   .then(({ SkillDownloadDialog }) => ({ default: SkillDownloadDialog })));
 
 type AgentProjectsResponse = {
+  canManageProjects?: boolean;
   projects?: Array<{
     id: string;
     name?: string;
     aliasName?: string | null;
     slug?: string;
+    githubRepoFullName?: string;
     branchCount?: number;
     runningBranchCount?: number;
     runningServiceCount?: number;
@@ -42,6 +44,7 @@ const STANDALONE_PATHS = new Set(['/', '/login', '/auth/sso', '/preview-preparin
  */
 export function GlobalAgentAccess(): JSX.Element {
   const routerLocation = useLocation();
+  const [canManage, setCanManage] = useState(false);
   // 首次打开才下载；关闭后保留面板内的选择和焦点恢复逻辑。
   const [dialog, setDialog] = useState<'idle' | 'open' | 'closed'>('idle');
   const open = dialog === 'open';
@@ -73,15 +76,18 @@ export function GlobalAgentAccess(): JSX.Element {
     if (!open) return undefined;
     const ctrl = new AbortController();
     setProjects(null);
+    setCanManage(false);
     setProjectsError('');
     apiRequest<AgentProjectsResponse>('/api/projects', { signal: ctrl.signal })
       .then((data) => {
         if (ctrl.signal.aborted) return;
         if (!Array.isArray(data.projects)) throw new Error('Invalid projects response');
+        setCanManage(data.canManageProjects === true);
         setProjects(data.projects.map((project) => ({
           id: project.id,
           name: project.aliasName || project.name || project.slug || project.id,
           slug: project.slug || project.id,
+          githubRepoFullName: project.githubRepoFullName,
           branchCount: project.branchCount,
           runningBranchCount: project.runningBranchCount,
           runningServiceCount: project.runningServiceCount,
@@ -135,6 +141,7 @@ export function GlobalAgentAccess(): JSX.Element {
           <SkillDownloadDialog
             open={open}
             onOpenChange={handleOpenChange}
+            canManage={canManage}
             projects={projects || []}
             projectsLoading={projects === null}
             projectsError={projectsError}

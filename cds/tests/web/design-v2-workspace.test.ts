@@ -2422,15 +2422,16 @@ describe('已发布的演示、评论和交付布局', () => {
         }));
         if (!observer) await page.addInitScript(() => Object.defineProperty(window, 'IntersectionObserver', { value: undefined }));
         await page.goto(browserDesignUrl());
-        const art = page.locator('.dw-thumb svg:is(.db-board-svg-thumb,.db-doc-svg-thumb)');
+        const art = page.locator('.dw-thumb :is(.db-stack-stage, svg.db-doc-svg-thumb)');
         await art.first().waitFor();
         expect(await art.count()).toBe(38);
         const firstArt = art.first(), lastArt = art.last();
-        await expect.poll(() => firstArt.locator('rect').count()).toBeGreaterThan(0);
+        const innerArtwork = (node: typeof firstArt) => node.locator('rect, .db-paper-deck');
+        await expect.poll(() => innerArtwork(firstArt).count()).toBeGreaterThan(0);
         const firstKind = await firstArt.getAttribute('class');
         const lastKind = await lastArt.getAttribute('class');
         expect(firstKind).not.toBe(lastKind);
-        const lastCard = page.locator('.dw-design-card').filter({ has: page.locator('svg.' + lastKind) }).last();
+        const lastCard = page.locator('.dw-design-card').filter({ has: page.locator('.' + lastKind!.split(/\s+/)[0]) }).last();
         const href = await lastCard.locator('.dw-card-cover').getAttribute('href');
         expect(href).toBeTruthy();
         expect(await lastCard.locator('.dw-card-title').textContent()).toBeTruthy();
@@ -2438,18 +2439,28 @@ describe('已发布的演示、评论和交付布局', () => {
         const before = await size();
         expect(Math.min(...before)).toBeGreaterThan(0);
         if (observer) expect(await lastArt.locator('*').count()).toBe(0);
-        else expect(await lastArt.locator('rect').count()).toBeGreaterThan(0);
+        else expect(await innerArtwork(lastArt).count()).toBeGreaterThan(0);
         await lastArt.scrollIntoViewIfNeeded();
-        const rect = lastArt.locator('rect').first();
-        await rect.waitFor({ state: 'attached' });
+        const mounted = innerArtwork(lastArt).first();
+        await mounted.waitFor({ state: 'attached' });
         expect(await size()).toEqual(before);
         expect(await lastCard.locator('.dw-card-cover').getAttribute('href')).toBe(href);
-        const fill = await rect.getAttribute('fill');
-        await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
-        await expect.poll(() => rect.getAttribute('fill')).not.toBe(fill);
+        if (lastKind?.includes('db-doc-svg-thumb')) {
+          const fill = await mounted.getAttribute('fill');
+          await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+          await expect.poll(() => mounted.getAttribute('fill')).not.toBe(fill);
+        } else {
+          const editorial = lastArt.locator('.db-editorial-face');
+          await editorial.waitFor({ state: 'attached' });
+          const beforeFaceTheme = await editorial.getAttribute('data-face-theme');
+          const beforeStageBg = await lastArt.evaluate(el => getComputedStyle(el).backgroundColor);
+          await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+          await expect.poll(() => editorial.getAttribute('data-face-theme')).not.toBe(beforeFaceTheme);
+          await expect.poll(() => lastArt.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe(beforeStageBg);
+        }
         await firstArt.scrollIntoViewIfNeeded();
-        expect(await firstArt.locator('rect').count()).toBeGreaterThan(0);
-        expect(await lastArt.locator('rect').count()).toBeGreaterThan(0);
+        expect(await innerArtwork(firstArt).count()).toBeGreaterThan(0);
+        expect(await innerArtwork(lastArt).count()).toBeGreaterThan(0);
         expect(commands).toHaveLength(0);
       }, { viewport: { width, height: 600 } });
     }
