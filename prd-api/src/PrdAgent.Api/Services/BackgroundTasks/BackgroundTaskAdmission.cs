@@ -39,6 +39,7 @@ public sealed class BackgroundTaskAdmissionRegistry
     }
 
     internal static IReadOnlyDictionary<Type, BackgroundTaskKind> RegisteredPolicies { get; } = BuildPolicies();
+    internal const string ReleaseRelayKey = "Deployment:ReleaseRelay";
 
     public string SourceDeployment => DeploymentAuthority.DescribeSource(_configuration);
     public bool SharedAutomaticEnabled => DeploymentAuthority.CanRunSharedScheduledWork(_configuration);
@@ -68,6 +69,15 @@ public sealed class BackgroundTaskAdmissionRegistry
             BackgroundTaskKind.Framework => "宿主框架基础服务。",
             _ => "已通过平台自动任务部署准入。",
         };
+        // 临时入口随交接结束退出，不能从持久队列领取长任务。两种本机队列只有接单进程可以消费。
+        if (_configuration.GetValue<bool>(ReleaseRelayKey) && allowed &&
+            (kind is BackgroundTaskKind.SharedAutomatic or BackgroundTaskKind.ModelLeaderboardMirror ||
+             (kind == BackgroundTaskKind.UserRunConsumer &&
+              type != typeof(ChatAgentTurnWorker) && type != typeof(InfraAgentRuntimeWorker))))
+        {
+            allowed = false;
+            reason = "发布交接期间由常驻实例消费持久队列并执行调度。";
+        }
         var state = new BackgroundTaskAdmissionState(type.FullName ?? type.Name, kind, allowed, reason, DateTime.UtcNow);
         _states[state.Service] = state;
         return state;

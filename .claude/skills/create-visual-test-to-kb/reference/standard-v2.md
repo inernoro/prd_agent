@@ -263,7 +263,7 @@ doc-store 归档是两步:`POST /entries`(建标题条目)→ `PUT /entries/{id}
 
 执行 `guide.acceptance.report-evidence.md` §4.2。首选新录顺序为电脑端完整流程、手机端完整流程。用独立目录保存每场原片和 `video-timeline.json`。启动时间取 `recordedAt`，保留时区，统一换算到片中注明的时间。触屏模拟写入场景名，重剪、不同账号、并行或逆序分组在开头说明。先检查素材中是否存在敏感信息。
 
-**交付操作**。准备仓库外的 `plan.json`。每场取原片一个连续区间，从 `startSec` 开始，到最后一步的 `endSec` 结束。各步沿用原片的绝对秒数。一个场次内部不拼接、不加速。前后各十秒用三行短句说明用户目标、风险、影响和下一步。以下为字段示例，执行时替换为真实记录。
+**交付操作（v1.8.0 方案 A 默认）**。准备仓库外的 `plan.json`。每场取原片一个连续区间，从 `startSec` 开始，到最后一步的 `endSec` 结束。各步沿用原片的绝对秒数。一个场次内部默认不拼接、不加速。**v1.8.0 默认 0 秒直开播（`cardSec=0`）与 `captionMode="overlay"`**：成片为 `1440×900` 深色舞台（`#0d1016`）满幅画面，不再在视频顶部烧录 180px 绿底硬字幕栏或浅灰留白边，也不强塞 10 秒死静止开场/结尾字卡；步骤动作与结论同步输出到页面底部悬浮字幕（支持「字幕开/关」切换）及 MP4 内嵌 `mov_text` 中文软字幕轨。仅当历史兼容或外发纯视频文件需要画内硬顶栏时，才显式传 `--caption-mode burned` 或 `--card-sec 2..10`（仍需补齐 `opening`/`closing`/`source`）。以下为字段示例，执行时替换为真实记录。
 
 每步从上一条的结束帧开始展示操作提示，首步从场次起点开始。给观众留足阅读时间后才移动指针、点击或按键。默认预留 1 秒，成片不得少于 0.8 秒。看到结果再给结论，留至少 1.2 秒阅读，长句相应延长。用 `stepClick` 或 `withActionCue` 录制，断言后用 `stepShot` 单独写可见结果。录屏只记操作时刻，不记录按键内容或输入值。
 
@@ -272,8 +272,6 @@ doc-store 归档是两步:`POST /entries`(建标题条目)→ `PUT /entries/{id}
 ```json
 {
   "source": "预览版本及日期 · 北京时间 · 浏览器自动实录",
-  "opening": ["作者能否发布修改", "先核对选区，再检查发布结果", "发布失败，草稿还在"],
-  "closing": ["本次发布失败", "请先检查发布服务，再核对读者看到的内容", "跨端同步未验证"],
   "runs": [{
     "file": "/tmp/acceptance/run1/walkthrough.webm",
     "device": "desktop", "label": "作者发布", "recordedAt": "2026-01-01T09:01:00+08:00",
@@ -286,14 +284,14 @@ doc-store 归档是两步:`POST /entries`(建标题条目)→ `PUT /entries/{id}
 }
 ```
 
-当实际操作区过小，单场可以加 `crop` 字段，按原片像素写 `[左, 上, 宽, 高]` 四个偶数，整场使用固定取景并自动标注「局部」。必须保留操作、所在位置、结果和异常，完整原片随证据保留。交付前在归档播放器核对默认画幅、放大和原尺寸，读出操作文字和变化的具体数值。预算不够时按连续流程分卷，禁止为塞进单片而牺牲文字可读性。
+电脑端默认整屏录制与全幅展示，**禁止使用会裁掉顶部操作栏、侧栏或底部弹窗按钮的 `crop`**。仅当实际操作区极小且不裁切关键按钮时，单场才可加 `crop` 字段，按原片像素写 `[左, 上, 宽, 高]` 四个偶数，整场使用固定取景并自动标注「局部」。必须保留操作、所在位置、结果和异常，完整原片随证据保留。交付前在归档播放器核对默认画幅、全屏/放大和原尺寸，读出操作文字和变化的具体数值。预算不够时按连续流程分卷，禁止为塞进单片而牺牲文字可读性。
 
-1. 用 `python3 scripts/prepare_walkthrough.py --plan /tmp/acceptance/plan.json --output /tmp/acceptance/demo.mp4`。需要带 libass、libx264 的 FFmpeg、ffprobe 和可显示中文的字体。脚本检查设备顺序、会话起点和字幕速度，普通步骤至少 3 秒，失败或受阻至少 5 秒。优先缩短文字或在采集时用 `holdStatic` 留时间。关键延迟按真实等待完整保留。内部 `prepare_video.py` 去静止预览仅用于选段。
-2. `device` 用 `desktop` 或 `mobile`。步骤用 `pass`、`observe`、`unverified`、`fail` 或 `blocked`。失败、受阻必须给 `severity` 和 `impact`。按企业规则区分产品缺陷与验收条件受阻。用 `shotName` 关联 manifest 的真实截图名，报告保留全部原始场次时间和跳点。首尾卡、警告文字、真实请求和报告计数要一致。
-3. MP4 同时包含画内字幕与可提取的中文文字轨。可用 `ffmpeg -v error -i /tmp/acceptance/demo.mp4 -map 0:s:0 -f srt -` 复核机器读到的内容。保留 `demo.meta.json`。时间轴的 `startSec/endSec` 是成片时间，`sourceStartSec/sourceEndSec` 是原片时间。先检查原速成片，再按 §4.2 静音复述。逐项验证字幕完整性、首次失败和未覆盖项，明确报告回读方式及局限。仅有解码或 OCR 通过时，不得宣称已通过真人或模型理解测试。
+1. 用 `python3 scripts/prepare_walkthrough.py --plan /tmp/acceptance/plan.json --output /tmp/acceptance/demo.mp4`（默认 `--caption-mode overlay --card-sec 0`，纯视频外发需画内硬顶栏时可显式加 `--caption-mode burned`）。需要带 libx264 的 FFmpeg、ffprobe（`burned` 或字卡/快进徽标模式另需 libass 与中文字体）。脚本检查设备顺序、会话起点和字幕速度，普通步骤至少 3 秒，失败或受阻至少 5 秒。优先缩短文字或在采集时用 `holdStatic` 留时间。关键延迟按真实等待完整保留。内部 `prepare_video.py` 去静止预览仅用于选段。
+2. `device` 用 `desktop` 或 `mobile`。步骤用 `pass`、`observe`、`unverified`、`fail` 或 `blocked`。失败、受阻必须给 `severity` 和 `impact`。按企业规则区分产品缺陷与验收条件受阻。用 `shotName` 关联 manifest 的真实截图名，报告保留全部原始场次时间和跳点。首尾卡（若启用）、警告文字、真实请求和报告计数要一致。
+3. MP4 始终内嵌可提取的中文软字幕轨（`mov_text`），并把结构化步骤字幕写入 `demo.meta.json` 驱动页面同步悬浮字幕。可用 `ffmpeg -v error -i /tmp/acceptance/demo.mp4 -map 0:s:0 -f srt -` 复核机器读到的内容。时间轴的 `startSec/endSec` 是成片时间，`sourceStartSec/sourceEndSec` 是原片时间。先检查原速成片，再按 §4.2 静音复述。逐项验证字幕完整性、首次失败和未覆盖项，明确报告回读方式及局限。仅有解码或 OCR 通过时，不得宣称已通过真人或模型理解测试。
 4. `archive_report.py` 追加 `--video /tmp/acceptance/demo.mp4 --video-note "实际录制与剪辑范围"`。压缩预算不足时，将次要重复场次放回图文报告，保留失败、关键等待与复验，禁止为塞进体积上限而快放。重剪另存报告，保留实测提交和原始记录。
 
-- **第一屏与顶部常驻**：HTML 报告直接将实走视频置于**第一屏主舞台**（无需下滑寻找），向下滚动浏览表格与证据时自动吸附为无布局抖动的顶部常驻播放器（支持 `1x/1.5x/2x` 倍速、步骤跳点与一键收起）；CDS HTML 报告内嵌视频上限 `5 MiB`，可用 `verify-open.mjs --video` 实际解码验证回放。
+- **第一屏紧凑顶栏与单轨满幅舞台（v1.8.0）**：HTML 报告首屏顶部收口为约 `38px` 单行控制条（结论、计数、一句话导语、可点「待拍板」弹层、视图与「展开侧栏」开关），右侧截图与目录栏在有视频时默认收起让出 100% 主舞台宽度；播放器统一为**单一底部控制条**（严禁原生 `<video controls>` 双进度条打架），全屏/放大态保留分段进度条与步骤跳点；向下滚动浏览下方检查账本时自动吸附为紧凑 `80px` 常驻条并通过 `--vw-pinned-offset` 让 `.dc-tabbar` 紧贴其下零遮挡；CDS HTML 报告内嵌视频上限 `5 MiB`，可用 `verify-open.mjs --video` 实际解码并校验放大态进度条、侧栏开关与零遮挡。
 - **环境自适应优雅降级**：若当前模型沙箱或机器未安装 `ffmpeg`/`libx264` 或不支持录屏，`finalizeVideo` 与 `archive_report.py` 自动回退至关键帧大图并在首屏展示一行轻量降级提示，不报错阻断。截图数量、图文连线与结论判据照常执行。
 
 ---

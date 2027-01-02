@@ -1,10 +1,12 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using PrdAgent.Api.Services;
 using PrdAgent.Api.Services.BackgroundTasks;
 using PrdAgent.Infrastructure.Security;
+using PrdAgent.Infrastructure.Services.ChatAgent;
 using Shouldly;
 using Xunit;
 
@@ -12,6 +14,84 @@ namespace PrdAgent.Api.Tests.Services;
 
 public class BackgroundTaskAdmissionTests
 {
+    [Fact]
+    public async Task Rollback_OnlyResumesNewClaimsAfterLegacyWorkerStartup()
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var gate = Path.Combine(temp.FullName, "map-restore-pending");
+            using (await ChatAgentService.BeginRelayClaimAsync(temp.FullName, deadline.Token))
+            {
+                File.WriteAllText(gate, "");
+                temp.GetFiles("map-claim-*").Length.ShouldBe(1);
+            }
+            temp.GetFiles("map-claim-*").ShouldBeEmpty();
+            var next = ChatAgentService.BeginRelayClaimAsync(temp.FullName, deadline.Token);
+            next.IsCompleted.ShouldBeFalse();
+            File.Delete(gate);
+            using var resumed = await next;
+            temp.GetFiles("map-claim-*").Length.ShouldBe(1);
+        }
+        finally { temp.Delete(true); }
+    }
+
+    [Fact]
+    public void Handoff_LegacyAndPermanentTurnsDoNotClaimRelayOwnership()
+    {
+        var session = new PrdAgent.Core.Models.ChatAgentSession { RunningTurnId = "queued" };
+        session.ToBsonDocument().Contains("RunningTurnRelayId").ShouldBeFalse();
+        session.RunningTurnRelayId = "maprelay-0123456789abcdef";
+        var document = session.ToBsonDocument();
+        document["RunningTurnRelayId"].AsString.ShouldBe(session.RunningTurnRelayId);
+        document["RunningTurnId"].AsString.ShouldBe("queued");
+    }
+
+    [Fact]
+    public void ReleaseRelay_DoesNotClaimSharedRunsOrReconcileTheActiveServersTurns()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+        config["Deployment:ReleaseRelay"] = "true";
+        var registry = new BackgroundTaskAdmissionRegistry(config);
+        registry.Check(typeof(ChatRunWorker)).Allowed.ShouldBeFalse();
+        registry.Check(typeof(ImageGenRunWorker)).Allowed.ShouldBeFalse();
+        registry.Check(typeof(ChatAgentTurnWorker)).Allowed.ShouldBeTrue();
+        registry.Check(typeof(InfraAgentRuntimeWorker)).Allowed.ShouldBeTrue();
+
+        config["Deployment:ReleaseRelay"] = "false";
+        registry.Check(typeof(ChatRunWorker)).Allowed.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Handoff_WaitsForRelayAndReleasesOnExitWithoutSuppressingRestarts()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            Task recovery;
+            var config = new ConfigurationBuilder().AddInMemoryCollection().Build();
+            config["Deployment:ReleaseRelay"] = "true";
+            config["Deployment:HandoffDirectory"] = directory.FullName;
+            using var provider = new ServiceCollection().AddSingleton<IConfiguration>(config).BuildServiceProvider();
+            ChatAgentTurnWorker Create() => new(provider.GetRequiredService<IServiceScopeFactory>(),
+                new InMemoryChatAgentTurnQueue(), NullLogger<ChatAgentTurnWorker>.Instance);
+            using (var relay = Create())
+            {
+                await relay.StartAsync(deadline.Token);
+                using var conflicting = Create();
+                await Should.ThrowAsync<IOException>(async () => await conflicting.StartAsync(deadline.Token));
+                recovery = ChatAgentTurnWorker.WaitForHandoffAsync(directory.FullName, deadline.Token);
+                await relay.StopAsync(deadline.Token);
+                recovery.IsCompleted.ShouldBeFalse();
+            }
+            await recovery;
+            ChatAgentTurnWorker.WaitForHandoffAsync(directory.FullName, deadline.Token).IsCompletedSuccessfully.ShouldBeTrue();
+        }
+        finally { directory.Delete(true); }
+    }
+
     [Fact]
     public void LogArchiveWorker_IsRegisteredAsMaintenance()
     {

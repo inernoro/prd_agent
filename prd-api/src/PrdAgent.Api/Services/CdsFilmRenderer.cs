@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using MongoDB.Driver;
+using PrdAgent.Api.Services.Streaming;
 using PrdAgent.Infrastructure.Database;
 using PrdAgent.Core.Models;
 using PrdAgent.Infrastructure.Services.AssetStorage;
@@ -140,7 +141,9 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
         }
     }
 
-    public async Task AcceptAsync(HttpContext context)
+    public Task AcceptAsync(HttpContext context) => AcceptAsync(context, new ReleaseSubscription());
+
+    internal async Task AcceptAsync(HttpContext context, ReleaseSubscription subscription)
     {
         if (!Pairing || !context.WebSockets.IsWebSocketRequest || context.Request.Headers.ContainsKey("Origin"))
         {
@@ -171,7 +174,20 @@ public sealed class CdsFilmRenderer(IConfiguration config, ILogger<CdsFilmRender
 
             var buffer = new byte[4096];
             var incoming = socket.ReceiveAsync(buffer.AsMemory(), ct).AsTask();
-            if (await Task.WhenAny(incoming, session.Next.Task) == incoming && session.Next.TrySetCanceled())
+            // 空闲时让渲染器按现有协议重连。交接和派单竞争同一个 Next，
+            // 一旦派单成功，必须等该任务的上传和回执全部完成。
+            var activity = Task.WhenAny(incoming, session.Next.Task);
+            while (!activity.IsCompleted)
+            {
+                if (subscription.ShouldReconnect && session.Next.TrySetCanceled())
+                {
+                    logger.LogInformation("发布交接，通知空闲影片处理器重新连接");
+                    return;
+                }
+                await Task.WhenAny(activity, Task.Delay(TimeSpan.FromSeconds(1), ct));
+                ct.ThrowIfCancellationRequested();
+            }
+            if (await activity == incoming && session.Next.TrySetCanceled())
             {
                 await incoming;
                 return;

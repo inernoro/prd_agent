@@ -19,7 +19,7 @@
     "cds/cli/acceptance/design-browser.mjs": "1d2e474d5d4a6f93e34f78b52bae070b174a5cbb793871bf4be6e475dc997c97",
     "cds/cli/acceptance/driver.template.mjs": "8da890248268ecb8a578cb37bc3e8c645b916487690f7706d59f9965c38e8dd3",
     "cds/cli/acceptance/proxyroute.mjs": "9800de2267fa8c02aa34350c5c1fbc5652caaa77c65d4b789ec865c40022f8fb",
-    "cds/cli/cdscli.py": "93e3eaf9e129d9fb9a6cf075402633efb6d48b82c86b4586f2b95555270e41ef",
+    "cds/cli/cdscli.py": "bfb4f0361478d4299a4b48f9328fb0059fafc08118ffdf42fd2ade08b698b431",
     "cds/cli/design-acceptance-policy.json": "b69c9a397a679b7738d8a3addef4fbd1571ed6bbfd0957eee359be9040eb899c",
     "cds/cli/design-acceptance-standard.mjs": "8d9bd9ff954afeac44c0ddfd548cdd8935c8bb389cb163450c535e6121a69ba2",
     "cds/cli/design-preview-contract.json": "135e409717d5458f2e80f23d752db7cf694dcc362acc59ad0bed105b55dbf4f4",
@@ -34,7 +34,7 @@
     "cds/reference/approval-prompts.md": "725ccf717a621fe2b092ff493bb01cb6802fe9f132b374763fcce1ff8f0e26df",
     "cds/reference/auth.md": "015c89fdb4b71955642af23cd7664a7100196fda22ab5ce989a5c553447564f6",
     "cds/reference/design-intake.md": "6efee33829cda8953fd8e672285f3d70bf7ef08dc70028ba8147b01d3c0493e3",
-    "cds/reference/design-loop.md": "cada7814d6751c7b9bc7f6657a2bad85500dbbb2d916b54d1d3d999b1aecd23c",
+    "cds/reference/design-loop.md": "98b2e525c154593ed22dc9a78a20322fef7a6902eae9ed2f4ef450fc8c62be81",
     "cds/reference/design-record.md": "ad423670dacce1a91d98b2e5c8734af9338ff0ba53e1b68f4c25e121665b531d",
     "cds/reference/diagnose.md": "3be51fe774bd533a1f6e8085ffed5da7e12222e0762f78a1316ea8a98e97d025",
     "cds/reference/drop-in.md": "88b87b364f2ce7aed8a3627901a9a58e9639c15307faef0b37a7ad2c1a2b0156",
@@ -134,5 +134,5 @@
   },
   "updatePolicy": "reuse-existing",
   "updateProtocol": "cds-skill-update.v2",
-  "generatedAt": "2027-01-01T23:42:49.236526+00:00"
+  "generatedAt": "2027-01-02T11:04:22.970787+00:00"
 }

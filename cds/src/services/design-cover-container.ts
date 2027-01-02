@@ -132,7 +132,7 @@ const MAX_BOARD_SNAPSHOT_BINARY_BYTES = 32 * 1024 * 1024;
 export function createDesignBoardSnapshotContainer(shell: Shell, resolveImage: Image) {
   return async (
     board: DesignBoardEntry,
-    options: { format: 'png' | 'pdf'; background: 'dots' | 'solid'; frameSelector?: string },
+    options: { format: 'png' | 'pdf'; background: 'dots' | 'solid'; frameSelector?: string; coverMode?: boolean },
   ): Promise<Buffer | null> => {
     const rendered = renderBoardReviewDocumentHtml(board, options);
     const htmlBuf = Buffer.from(rendered.html, 'utf8');

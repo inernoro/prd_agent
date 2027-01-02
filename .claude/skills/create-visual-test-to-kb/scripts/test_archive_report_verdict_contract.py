@@ -1366,6 +1366,84 @@ class VideoAttachmentTests(unittest.TestCase):
         self.assertIn("showExternalUrlFallback", html_out)
         self.assertIn("data-ext-popover", html_out)
 
+    def test_v180_compact_header_single_track_player_and_zero_occlusion_contract(self):
+        """v1.8.0 契约：紧凑单行顶栏、可折叠侧栏、单轨全屏播放器、零双进度条与吸顶账本零遮挡。"""
+        import re
+
+        manifest = [
+            {"name": "01-open", "caption": "步骤 1 · 进入首页并核验核心表单"},
+            {"name": "02-done", "caption": "步骤 2 · 提交后结果完整展示"},
+        ]
+        p1 = archive_report._with_figure_anchor("01-open", "![01](https://assets.example.test/01.png)")
+        p2 = archive_report._with_figure_anchor("02-done", "![02](https://assets.example.test/02.png)")
+        md = (
+            "## 给你的一页结论\n\n"
+            "| 你要知道的 | 答案 |\n|---|---|\n"
+            "| 产品能不能用 | 可以正常使用。表单与提交主流程验证通过。 |\n"
+            "| 验收测完了吗 | 测完了。全部核心路径已实测。 |\n"
+            "| 需要你决定什么 | 确认导出权限白名单是否对访客关闭，不处理可能导致只读成员可见导出入口。 |\n\n"
+            "## 步骤 1：进入首页\n\n" + p1 + "\n\n"
+            "## 步骤 2：提交核验\n\n" + p2
+        )
+        html_out = archive_report.build_interactive_html(
+            "功能验收 · v1.8.0 全屏紧凑与零遮挡 · 2027-01-02",
+            "pass",
+            md,
+            manifest,
+            figure_srcs={
+                "fig-01-open": "https://assets.example.test/01.png",
+                "fig-02-done": "https://assets.example.test/02.png",
+            },
+            video_src="data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDI=",
+            video_chapters=[
+                {"name": "01-open", "label": "进入首页", "timeSec": 0.0},
+                {"name": "02-done", "label": "提交核验", "timeSec": 3.5},
+            ],
+        )
+        # 1) 严禁 <video data-acceptance-video ... controls> 双进度条打架，统一走底部自定义播放与分段栏
+        video_tag = re.search(r"<video\b[^>]*data-acceptance-video[^>]*>", html_out)
+        self.assertIsNotNone(video_tag)
+        self.assertIsNone(re.search(r"\bcontrols\b", video_tag.group(0)))
+        self.assertIn("data-vw-play-btn", html_out)
+        # 2) 全屏/放大态保留分段进度条与控制栏，不再被 .is-expanded 规则隐藏
+        self.assertNotIn(".vw-video-shell.is-expanded :is(.vw-vhead,.vw-chapters", html_out)
+        # 3) 桌面端不再出现负 inset object-view-box 缩小画面（移动端 portrait 规则仍保留）
+        self.assertNotIn(".vw-vmedia video{object-view-box:inset(0 0 -16%)", html_out)
+        self.assertIn("--dw-stage-bg:#0d1016", html_out)
+        # 4) 紧凑单行顶栏：待拍板收进点击弹层 + 右侧侧栏默认收起且带展开按钮 + 隐藏侧栏二次滚动条
+        self.assertIn("data-hero-pending", html_out)
+        self.assertIn("待拍板", html_out)
+        self.assertIn("data-rail-toggle", html_out)
+        self.assertIn("data-rail-collapsed", html_out)
+        self.assertIn("scrollbar-width:none", html_out)
+        # 5) 紧凑 80px 吸顶条 + 桌面端账本页签栏 sticky top:var(--vw-pinned-offset,0px) 零遮挡（移动端不吸顶避免覆盖导航）+ 吸顶步骤菜单向下展开不被裁切
+        self.assertIn("--vw-pinned-offset", html_out)
+        self.assertIn("@media(min-width:781px){.dc-tabbar{position:sticky;top:var(--vw-pinned-offset,0px);z-index:40}}", html_out)
+        self.assertIn(".hero-top .metric-grid{display:flex;flex-wrap:wrap;gap:4px;margin:0;align-items:center;flex:0 1 auto;min-width:0;max-width:100%}", html_out)
+        self.assertIn(".vw-vtools{display:inline-flex;flex-wrap:wrap;align-items:center;gap:5px;margin-left:auto;flex:0 1 auto;min-width:0;max-width:100%}", html_out)
+        self.assertIn(".vw-scrubber-meta,.vw-vtools{flex:1 1 100%;width:100%;max-width:100%;min-width:0;margin-left:0;flex-wrap:wrap;justify-content:flex-start}", html_out)
+        self.assertIn(".vw-steps-menu{position:static;flex-shrink:0}", html_out)
+        self.assertIn(".vw-steps-pop{position:absolute;right:8px;left:auto;bottom:calc(100% + 8px);z-index:95;width:min(340px,calc(100% - 16px))", html_out)
+        self.assertIn(".vw-video-shell.is-pinned .vw-steps-pop,.vw-video-shell.is-pinned .vw-seg-tooltip{top:calc(100% + 8px);bottom:auto}", html_out)
+        self.assertIn("overflow:visible;background:var(--dw-pane)", html_out)
+        # 6) 首个章节起点 > 0（例如带显式开场卡或前置过渡）时，首段进度轨仍从 0.00 起覆盖全片，确保 0..first_chapter 可回拖定位
+        html_offset = archive_report.build_interactive_html(
+            "功能验收 · 首章偏移全时长回拖 · 2027-01-02",
+            "pass",
+            md,
+            manifest,
+            figure_srcs={
+                "fig-01-open": "https://assets.example.test/01.png",
+                "fig-02-done": "https://assets.example.test/02.png",
+            },
+            video_src="data:video/mp4;base64,AAAAGGZ0eXBtcDQyAAAAAG1wNDI=",
+            video_chapters=[
+                {"name": "01-open", "label": "进入首页", "timeSec": 5.0},
+                {"name": "02-done", "label": "提交核验", "timeSec": 10.0},
+            ],
+        )
+        self.assertIn('data-vw-seek="5.00" data-seg-start="0.00" data-seg-end="10.00"', html_offset)
+
 
 if __name__ == "__main__":
     unittest.main()

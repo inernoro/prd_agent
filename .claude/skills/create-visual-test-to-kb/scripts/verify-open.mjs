@@ -228,19 +228,42 @@ async function auditStage(frame) {
   const links = frame.locator('.evidence-nav a[data-stage-link]');
   const count = await links.count();
   if (!count) return [];
+  // 有视频桌面报告默认收起侧栏，核验前先临时展开侧栏并切至截图页签，完成后恢复折叠态
+  let expandedForAudit = false;
+  const railToggle = frame.locator('[data-rail-toggle]');
+  if (!(await links.first().isVisible()) && await railToggle.count() && await railToggle.first().isVisible()) {
+    await railToggle.first().click({ timeout: 5000 });
+    await sleep(80);
+    expandedForAudit = true;
+    const evTab = frame.locator('button[data-side-tab="evidence"]');
+    if (await evTab.count() && await evTab.first().isVisible()) {
+      await evTab.first().click({ timeout: 5000 }).catch(() => {});
+      await sleep(40);
+    }
+  }
   // 窄屏把这一列收在「展开导航」里；放大看时大图一样能换，只在这一列看得见时逐张点
-  if (!(await links.first().isVisible())) return [];
+  if (!(await links.first().isVisible())) {
+    if (expandedForAudit) await railToggle.first().click({ timeout: 5000 }).catch(() => {});
+    return [];
+  }
   const image = frame.locator('[data-viewer] [data-vw-image]');
   const errors = [];
-  for (let index = 0; index < count; index += 1) {
-    const link = links.nth(index);
-    const label = (await link.getAttribute('href')) || `第 ${index + 1} 张`;
-    try {
-      const expected = await readEvidenceImageSource(link.locator('img'), '导航缩略图');
-      await clickEvidenceLink(link);
-      if (await readEvidenceImageSource(image, '首屏大图') !== expected) throw new Error('首屏大图没有换成这一张');
-    } catch (error) {
-      errors.push(`${label}: ${String(error.message || error).split('\n')[0]}`);
+  try {
+    for (let index = 0; index < count; index += 1) {
+      const link = links.nth(index);
+      const label = (await link.getAttribute('href')) || `第 ${index + 1} 张`;
+      try {
+        const expected = await readEvidenceImageSource(link.locator('img'), '导航缩略图');
+        await clickEvidenceLink(link);
+        if (await readEvidenceImageSource(image, '首屏大图') !== expected) throw new Error('首屏大图没有换成这一张');
+      } catch (error) {
+        errors.push(`${label}: ${String(error.message || error).split('\n')[0]}`);
+      }
+    }
+  } finally {
+    if (expandedForAudit) {
+      await railToggle.first().click({ timeout: 5000 }).catch(() => {});
+      await sleep(60);
     }
   }
   return errors;
@@ -277,6 +300,38 @@ async function auditVideo(frame) {
       element.pause();
     }
   }, settleTimeoutMs);
+  // v1.8.0 单轨播放与零遮挡门禁：检查无双进度条冲突、放大态保留分段条、播放键可切换、滚动吸顶不压账本页签
+  const dualControlsConflict = await video.evaluate((v) => {
+    const hasCustom = Boolean(document.querySelector('[data-vw-scrubber]'));
+    return hasCustom && v.hasAttribute('controls');
+  });
+  if (dualControlsConflict) {
+    throw new Error('播放器同时挂了原生 controls 与自定义进度条，存在双进度条遮挡冲突');
+  }
+  const playBtn = frame.locator('[data-vw-play-btn]');
+  if (await playBtn.count() && await playBtn.first().isVisible()) {
+    await video.evaluate((v) => {
+      v.muted = true;
+      v.pause();
+      if (v.ended || (Number.isFinite(v.duration) && v.duration > 0.5 && v.currentTime > v.duration - 0.3)) {
+        v.currentTime = 0;
+      }
+    });
+    await playBtn.first().click({ timeout: 5000 });
+    await frame.waitForFunction(() => {
+      const v = document.querySelector('video[data-acceptance-video]');
+      return Boolean(v && !v.paused);
+    }, null, { timeout: 5000 }).catch(() => {
+      throw new Error('点击自定义播放按钮后视频未进入播放状态');
+    });
+    await playBtn.first().click({ timeout: 5000 });
+    await frame.waitForFunction(() => {
+      const v = document.querySelector('video[data-acceptance-video]');
+      return Boolean(v && v.paused);
+    }, null, { timeout: 5000 }).catch(() => {
+      throw new Error('再次点击自定义播放按钮后视频未恢复暂停状态');
+    });
+  }
   // 兼容历史归档。新模板必须可从播放器本身进入放大并原位返回，包括禁止浏览器全屏的嵌入页。
   const expand = frame.locator('[data-vw-expand]');
   if (await expand.count()) {
@@ -287,6 +342,15 @@ async function auditVideo(frame) {
       const box = shell?.getBoundingClientRect();
       return box && box.width >= innerWidth - 2 && box.height >= innerHeight - 2;
     }, null, { timeout: 5000 });
+    const expandedBarOk = await frame.evaluate(() => {
+      const bar = document.querySelector('[data-vw-video-shell].is-expanded .vw-scrubber-bar');
+      if (!bar) return true;
+      const r = bar.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && r.bottom <= window.innerHeight + 2;
+    });
+    if (!expandedBarOk) {
+      throw new Error('放大/全屏模式下底部进度条被隐藏或裁出视口');
+    }
     const natural = frame.locator('[data-vw-natural]');
     await natural.click({ timeout: 5000 });
     if (!await video.evaluate(v => Math.abs(v.clientWidth - v.videoWidth) < 2 && Math.abs(v.clientHeight - v.videoHeight) < 2)) {
@@ -297,6 +361,55 @@ async function auditVideo(frame) {
     if (!await video.evaluate((v, state) => v.paused && Math.abs(v.currentTime - state.time) < 0.1
       && v.playbackRate === state.speed && !v.closest('.is-expanded,.is-natural'), before)) {
       throw new Error('退出放大后播放进度、暂停或倍速发生变化');
+    }
+  }
+  const railToggle = frame.locator('[data-rail-toggle]');
+  if (await railToggle.count() && await railToggle.first().isVisible()) {
+    await railToggle.first().click({ timeout: 5000 });
+    await sleep(80);
+    const overflowAfterOpen = await frame.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 2);
+    await railToggle.first().click({ timeout: 5000 });
+    if (overflowAfterOpen) {
+      throw new Error('展开右侧截图与目录栏后出现横向溢出');
+    }
+  }
+  const ledgerTabbar = frame.locator('#design-acceptance-ledger .dc-tabbar');
+  if (await ledgerTabbar.count()) {
+    await ledgerTabbar.first().scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {});
+    await sleep(150);
+    const pinOccludesTabs = await frame.evaluate(() => {
+      const pinned = document.querySelector('[data-vw-video-shell].is-pinned');
+      const tabs = document.querySelector('#design-acceptance-ledger .dc-tabbar');
+      if (!pinned || !tabs) return false;
+      const pr = pinned.getBoundingClientRect();
+      const tr = tabs.getBoundingClientRect();
+      return pr.height > 0 && tr.height > 0 && tr.top < pr.bottom - 3;
+    });
+    await frame.evaluate(() => window.scrollTo(0, 0));
+    if (pinOccludesTabs) {
+      throw new Error('向下滚动后常驻吸顶播放器遮挡了下方验收账本页签栏');
+    }
+    const pinnedStepsTrigger = frame.locator('[data-vw-steps-menu] > summary');
+    if (await pinnedStepsTrigger.count()) {
+      await ledgerTabbar.first().scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {});
+      await sleep(150);
+      if (await pinnedStepsTrigger.first().isVisible()) {
+        await pinnedStepsTrigger.first().click({ timeout: 5000 });
+        await sleep(80);
+        const popOnScreen = await frame.evaluate(() => {
+          const pop = document.querySelector('[data-vw-video-shell].is-pinned .vw-steps-pop');
+          if (!pop) return true;
+          const r = pop.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= window.innerHeight + 2;
+        });
+        await pinnedStepsTrigger.first().click({ timeout: 5000 }).catch(() => {});
+        await frame.evaluate(() => window.scrollTo(0, 0));
+        if (!popOnScreen) {
+          throw new Error('吸顶播放器的全部步骤菜单向顶部展开被视口裁切');
+        }
+      } else {
+        await frame.evaluate(() => window.scrollTo(0, 0));
+      }
     }
   }
   return true;

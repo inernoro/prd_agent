@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type SVGProps } from 'react';
+import { useEffect, useRef, useState, type HTMLAttributes, type SVGProps } from 'react';
 
 // A native lazy image can start downloading several screens ahead. Keep
 // folder art strictly in view and prefetch only nearby cards.
@@ -46,11 +46,22 @@ function useArtwork<T extends Element>(folder?: boolean) {
   return [ref, visible] as const;
 }
 
-export function LibraryCoverImage({ src, folder, onError }: {
-  src: string; folder?: boolean; onError?: () => void;
+export function LibraryCoverImage({ src, folder, className, onLoad, onError }: {
+  src: string; folder?: boolean; className?: string; onLoad?: () => void; onError?: () => void;
 }) {
   const [image, visible] = useArtwork<HTMLImageElement>(folder);
-  return <img ref={image} src={visible ? src : undefined} alt="" loading="lazy" decoding="async" onError={visible ? onError : undefined} />;
+  return (
+    <img
+      ref={image}
+      className={className}
+      src={visible ? src : undefined}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      onLoad={visible ? onLoad : undefined}
+      onError={visible ? onError : undefined}
+    />
+  );
 }
 
 // Keep a fixed frame in layout. Only mount the decorative paths once near
@@ -59,4 +70,12 @@ export function LibraryCoverSvg({ children, folder, ...props }:
   Pick<SVGProps<SVGSVGElement>, 'className' | 'viewBox' | 'preserveAspectRatio' | 'children'> & { folder?: boolean }) {
   const [ref, visible] = useArtwork<SVGSVGElement>(folder);
   return <svg ref={ref} {...props} aria-hidden="true">{visible && children}</svg>;
+}
+
+// Keep a fixed board-stage box in layout. Only mount paper deck / editorial
+// artwork and real cover overlays once near the scrollport, then keep them
+// across scrolling and theme changes.
+export function LibraryCoverStage({ children, folder, ...props }: HTMLAttributes<HTMLDivElement> & { folder?: boolean }) {
+  const [ref, visible] = useArtwork<HTMLDivElement>(folder);
+  return <div ref={ref} {...props}>{visible && children}</div>;
 }
