@@ -307,9 +307,10 @@ export class EngineeringPlanningService {
         if (!pullRequests.length) return state;
       }
       const promotedDecisions = [];
+      const defaultBranch = this.github?.defaultBranchFor?.(projectId);
       const mergedBranches = new Map<string, string>();
       for (const pr of pullRequests) {
-        if (pr.state === 'merged' && pr.headBranch) {
+        if (pr.state === 'merged' && pr.headBranch && (!defaultBranch || !pr.baseRef || pr.baseRef === defaultBranch)) {
           mergedBranches.set(pr.headBranch, pr.mergedAt ?? this.now().toISOString());
         }
       }
@@ -579,12 +580,16 @@ export class EngineeringPlanningService {
     const approval = command.type === 'proposal.accept' || command.type === 'proposal.reject'
       || command.type === 'proposal.confirm-decision' || (command.type === 'decision.change' && command.change === 'accepted');
     const proposing = command.type === 'proposal.submit' || command.type === 'proposal.withdraw';
-    const agentCapture = command.type === 'decision.capture' || command.type === 'milestone.create' || command.type === 'milestone.update';
+    const agentCapture = command.type === 'decision.capture'
+      || command.type === 'milestone.create'
+      || command.type === 'milestone.update'
+      || command.type === 'milestone.reach'
+      || command.type === 'decision.curate-batch';
     const need = approval ? 'approve' : proposing ? 'propose' : agentCapture ? (actor.permissions.includes('write') ? 'write' : 'propose') : 'write';
     // A project writer must not be able to replace or retire an approved decision outside member review.
     const memberOnly = approval || command.type === 'decision.change';
     if (!actor.permissions.includes(need) || (memberOnly && actor.kind !== 'human') || (actor.kind === 'agent' && !actor.projectCollaborator
-      && !proposing && !agentCapture && command.type !== 'debt.create' && command.type !== 'decision.curate-batch')) {
+      && !proposing && !agentCapture && command.type !== 'debt.create')) {
       rejectPlanning(403, 'write_forbidden', memberOnly ? '请由该项目有确认权限的成员处理' : '当前授权不允许此操作，请检查项目权限');
     }
     const key = hash([actor.kind, actor.id, command.requestId]);

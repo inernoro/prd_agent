@@ -5791,7 +5791,7 @@ def cmd_planning(args: argparse.Namespace) -> None:
         design_id = args.design_id.strip()
         if not design_id:
             die("请提供设计稿编号（例如 DSN-0E5D8912）")
-        req_id = args.request_id or "curate:" + hashlib.sha256(f"{project}:{design_id}".encode()).hexdigest()[:24]
+        req_id = args.request_id or f"curate:{design_id}:{secrets.token_hex(6)}"
         receipt = request("POST", "/curate-design", {"designId": design_id, "requestId": req_id})
         ok(receipt)
         return

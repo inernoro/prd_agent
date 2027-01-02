@@ -139,6 +139,7 @@ export function MilestoneDossierView({
 
   const boundBranches = useMemo(() => {
     const projectMap = new Map(projectBranches.map(b => [b.branch, b]));
+    const mergedMap = new Map((milestone.mergedBranches ?? []).filter(m => m.slug).map(m => [m.slug, m]));
     const rows: {
       slug: string;
       title: string;
@@ -152,14 +153,16 @@ export function MilestoneDossierView({
     for (const slug of milestone.branchIds ?? []) {
       if (!slug || seen.has(slug)) continue;
       seen.add(slug);
+      const archived = mergedMap.get(slug);
       const info = projectMap.get(slug);
-      const decCount = milestoneDecisions.filter(d => d.branch === slug || d.mergedFromBranch === slug).length;
+      const decCount = archived?.decCount
+        ?? milestoneDecisions.filter(d => d.branch === slug || d.mergedFromBranch === slug).length;
       rows.push({
         slug,
-        title: info?.label || slug,
-        merged: false,
-        owner: info?.owner,
-        agent: info?.agent,
+        title: archived?.title || info?.label || slug,
+        merged: Boolean(archived) || isReached,
+        owner: archived?.owner || info?.owner,
+        agent: archived?.agent || info?.agent,
         decCount,
       });
     }
@@ -178,7 +181,7 @@ export function MilestoneDossierView({
       });
     }
     return rows;
-  }, [milestone.branchIds, milestone.mergedBranches, milestoneDecisions, projectBranches]);
+  }, [isReached, milestone.branchIds, milestone.mergedBranches, milestoneDecisions, projectBranches]);
 
   const availableToBind = useMemo(() => {
     const bound = new Set(boundBranches.map(b => b.slug));

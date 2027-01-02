@@ -22,7 +22,8 @@ export interface DecisionHistoryProps {
   projectId?: string;
   demo?: boolean;
   busy?: boolean;
-  onSubmit?: (input: PlanningInput) => Promise<void> | void;
+  submitError?: string;
+  onSubmit?: (input: PlanningInput) => Promise<boolean | void> | boolean | void;
   onCurateDesign?: (designId: string) => Promise<void> | void;
   onOpen: (id: string) => void;
 }
@@ -33,6 +34,7 @@ export function DecisionHistory({
   projectId,
   demo,
   busy,
+  submitError,
   onSubmit,
   onCurateDesign,
   onOpen,
@@ -47,6 +49,7 @@ export function DecisionHistory({
       projectId={projectId ?? data.projectId}
       demo={demo}
       busy={busy}
+      submitError={submitError}
       onSubmit={onSubmit}
       onCurateDesign={onCurateDesign}
       onOpenDetail={onOpen}

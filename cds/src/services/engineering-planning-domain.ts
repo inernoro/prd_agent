@@ -293,7 +293,7 @@ export class PlanningMutation {
     const original = atVersion(this.getMilestone(command.milestoneId), command.expectedVersion);
     if (original.status === 'reached') closed('已达成的里程碑仅保留历史档案');
     const branchIds = command.branchIds !== undefined ? [...new Set(command.branchIds)] : original.branchIds;
-    const status = branchIds.length > 0 ? 'active' as const : 'planned' as const;
+    const status = original.status === 'active' || branchIds.length > 0 ? 'active' as const : 'planned' as const;
     const row: PlanningMilestone = {
       ...original,
       ...this.next(original),

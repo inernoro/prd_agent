@@ -115,7 +115,7 @@ export function extractCuratedPlanningFromDesign(
     decisions.push({
       source: {
         type: 'import',
-        ref: `design:${entry.id}:goal:${goal.id}`,
+        ref: `design:${entry.id}:v${latestVersion}:goal:${goal.id}`,
         url: designLogUrl,
       },
       draft: {

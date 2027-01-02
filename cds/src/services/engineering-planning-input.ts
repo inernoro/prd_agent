@@ -367,6 +367,7 @@ function decisionDraft(data: Record<string, unknown>, enforcePlainLanguage = fal
       title: draft.title,
       summary: draft.summary,
       rationale: draft.rationale,
+      humanQuote: draft.humanQuote,
       tradeoff: draft.tradeoff,
       rejectedOption: draft.rejectedOption,
       revisitWhen: draft.revisitWhen,

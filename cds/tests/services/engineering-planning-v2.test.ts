@@ -321,4 +321,170 @@ describe('Engineering Planning v2: plain language, silent capture, milestones, P
     expect(history.decisions.every(d => d.captureOrigin === 'curated')).toBe(true);
     expect(history.milestones?.every(m => m.captureOrigin === 'curated')).toBe(true);
   });
+
+  it('rejects code and paths inside humanQuote with 422 plain_language_required', async () => {
+    const store = await createTempStore();
+    const service = new EngineeringPlanningService(store, () => new Date('2027-01-02T12:10:00.000Z'));
+
+    await expect(service.command(projectId, agentActor, {
+      type: 'decision.capture',
+      requestId: 'cap-bad-quote-1',
+      source: { type: 'manual', ref: 'session:bad-quote-1' },
+      title: '首屏只展示结论与拍板原因',
+      rationale: '用日常中文表达即可，无需出现技术细节。',
+      humanQuote: '把 cds/web/src/pages/engineering-planning/DecisionTimelineWorkspace.tsx 里的逻辑改掉。',
+    })).rejects.toMatchObject({ status: 422, code: 'plain_language_required' } satisfies Partial<PlanningError>);
+
+    await expect(service.command(projectId, agentActor, {
+      type: 'decision.capture',
+      requestId: 'cap-bad-quote-2',
+      source: { type: 'manual', ref: 'session:bad-quote-2' },
+      title: '首屏只展示结论与拍板原因',
+      rationale: '用日常中文表达即可，无需出现技术细节。',
+      humanQuote: '直接参考提交 433c5d9a 里面的 ```ts const x = 1 ``` 做法。',
+    })).rejects.toMatchObject({ status: 422, code: 'plain_language_required' } satisfies Partial<PlanningError>);
+  });
+
+  it('does not promote branch decisions to main when a stacked PR merges into a non-default branch', async () => {
+    const store = await createTempStore();
+    const service = new EngineeringPlanningService(
+      store,
+      () => new Date('2027-01-02T12:20:00.000Z'),
+      {
+        repositoryFor: () => 'inernoro/prd_agent',
+        defaultBranchFor: () => 'main',
+      },
+    );
+
+    const captured = await service.command(projectId, agentActor, {
+      type: 'decision.capture',
+      requestId: 'cap-stacked-1',
+      source: { type: 'manual', ref: 'session:stacked-1' },
+      title: '子分支改动未进主干前留在分支轨道',
+      rationale: '避免尚未进入主线的堆叠分支提前显示为已上主线。',
+      category: 'product',
+      track: 'branch',
+      branch: 'feat/child-stack',
+      owner: '项目负责人',
+      agent: 'Antigravity',
+    });
+    const decId = (captured.result as { id: string }).id;
+
+    await service.recordGithubObservation(projectId, {
+      type: 'pull_request',
+      pullRequest: {
+        number: 902,
+        repository: 'inernoro/prd_agent',
+        url: 'https://github.com/inernoro/prd_agent/pull/902',
+        title: '合并子分支到父特性分支',
+        author: 'inernoro',
+        state: 'merged',
+        headBranch: 'feat/child-stack',
+        baseRef: 'feat/parent-stack',
+        headSha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        mergeCommitSha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        mergeDeliveryId: 'deliv-902',
+        decisionRefs: [decId],
+        debtRefs: [],
+        observation: { action: 'closed', deliveryId: 'deliv-902' },
+        checks: {},
+        openedAt: '2027-01-02T12:00:00.000Z',
+        updatedAt: '2027-01-02T12:25:00.000Z',
+        mergedAt: '2027-01-02T12:25:00.000Z',
+      },
+    });
+
+    const history = await service.decisionHistory(projectId, humanWriter);
+    expect(history.decisions[0]).toMatchObject({
+      id: decId,
+      track: 'branch',
+      branch: 'feat/child-stack',
+    });
+    expect(history.decisions[0].mergedFromBranch).toBeUndefined();
+  });
+
+  it('preserves explicit active milestone status on unrelated updates and lets propose agents reach milestones', async () => {
+    const store = await createTempStore();
+    const service = new EngineeringPlanningService(store, () => new Date('2027-01-02T12:30:00.000Z'));
+
+    const created = await service.command(projectId, agentActor, {
+      type: 'milestone.create',
+      requestId: 'ms-active-1',
+      source: { type: 'manual', ref: 'ms:explicit-active' },
+      title: '首期体验改版启动',
+      goalSummary: '即使尚未挂接开发分支，也已正式进入进行中阶段。',
+      status: 'active',
+      branchIds: [],
+    });
+    const msId = (created.result as { id: string }).id;
+    expect(created.result).toMatchObject({ id: msId, status: 'active' });
+
+    const updated = await service.command(projectId, agentActor, {
+      type: 'milestone.update',
+      requestId: 'ms-active-update-1',
+      milestoneId: msId,
+      expectedVersion: 1,
+      title: '首期体验改版（文案微调）',
+    });
+    expect(updated.result).toMatchObject({ id: msId, status: 'active', title: '首期体验改版（文案微调）' });
+
+    const reached = await service.command(projectId, agentActor, {
+      type: 'milestone.reach',
+      requestId: 'ms-active-reach-1',
+      milestoneId: msId,
+      expectedVersion: 2,
+      note: '由具备 propose 权限的协作智能体标记达成',
+      reachedAt: '2027-01-02',
+    });
+    expect(reached.result).toMatchObject({ id: msId, status: 'reached', reachedAt: '2027-01-02' });
+  });
+
+  it('allows propose agents to curate designs and retains updated goal snapshots across design versions', async () => {
+    const entry = makeDesignFixture();
+    const store = await createTempStore();
+    const service = new EngineeringPlanningService(
+      store,
+      () => new Date('2027-01-02T12:40:00.000Z'),
+      undefined,
+      undefined,
+      {
+        designEntryFor: async (pid, did) => (pid === projectId && did === 'DSN-0E5D8912' ? entry : undefined),
+        publicOrigin: () => 'https://miduo.org',
+      },
+    );
+
+    const v41 = await service.curateFromDesign(projectId, agentActor, 'DSN-0E5D8912', 'curate-v41');
+    expect('milestones' in v41.result && 'decisions' in v41.result).toBe(true);
+
+    // Advance design entry to V42 with updated G-01 text
+    entry.versions.push({
+      ...entry.versions[0],
+      version: 42,
+      createdAt: '2027-01-02T12:35:00.000Z',
+      goals: [
+        {
+          id: 'G-01',
+          goal: '首屏增加里程碑航标带并支持无感连续跳转',
+          doneWhen: '点击里程碑卡片可直接过渡到档案视图，返回时明确高亮原卡片。',
+          items: ['A-04'],
+        },
+      ],
+    } as DesignEntry['versions'][number]);
+
+    const v42 = await service.curateFromDesign(projectId, agentActor, 'DSN-0E5D8912', 'curate-v42');
+    const v42Repeat = await service.curateFromDesign(projectId, agentActor, 'DSN-0E5D8912', 'curate-v42-repeat');
+    expect('milestones' in v42.result && 'decisions' in v42.result).toBe(true);
+    if ('milestones' in v42.result && 'decisions' in v42.result) {
+      expect(v42.result.milestones[0].status).toBe('created');
+      expect(v42.result.decisions.some(d => d.sourceRef === 'design:DSN-0E5D8912:v42:goal:G-01' && d.status === 'created')).toBe(true);
+    }
+    if ('milestones' in v42Repeat.result && 'decisions' in v42Repeat.result) {
+      expect(v42Repeat.result.milestones.every(m => m.status === 'existing')).toBe(true);
+      expect(v42Repeat.result.decisions.every(d => d.status === 'existing')).toBe(true);
+    }
+
+    const history = await service.decisionHistory(projectId, humanWriter);
+    expect(history.milestones).toHaveLength(2);
+    expect(history.decisions.some(d => d.title.includes('首屏增加里程碑航标带'))).toBe(true);
+  });
 });

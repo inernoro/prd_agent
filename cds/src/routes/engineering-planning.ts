@@ -61,7 +61,7 @@ export function createEngineeringPlanningRouter(deps: {
   router.post(`${route}/curate-design`, smallBody, handler(async (req, res, projectId, actor) => {
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {};
     const designId = planningId(body.designId, 'designId');
-    const requestId = body.requestId === undefined ? `curate:${designId}` : planningId(body.requestId, 'requestId');
+    const requestId = body.requestId === undefined ? `curate:${designId}:${crypto.randomUUID()}` : planningId(body.requestId, 'requestId');
     const receipt = await deps.service.curateFromDesign(projectId, actor, designId, requestId);
     res.status(receipt.reused ? 200 : 201).json(receipt);
   }));

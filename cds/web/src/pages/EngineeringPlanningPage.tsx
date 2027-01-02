@@ -199,8 +199,8 @@ export function EngineeringPlanningPage() {
     setError('');
     setActionEntry({ key: actionKey, value: next, returnFocusTo });
   }
-  async function submit(input: PlanningInput) {
-    if (!target || working.current) return;
+  async function submit(input: PlanningInput): Promise<boolean> {
+    if (!target || working.current) return false;
     working.current = true;
     setBusy(true); setError(''); setNotice(''); setImportBatch(''); setConfirmedPlan(undefined);
     const payload = JSON.stringify(input);
@@ -235,8 +235,10 @@ export function EngineeringPlanningPage() {
       } else setNotice(`${receipt.reused ? '已存在' : '已保存'} · ${shortId(receipt.result.id)}`);
       setPages([]);
       refresh();
+      return true;
     } catch (failure) {
       setError(planningError(failure));
+      return false;
     } finally {
       working.current = false;
       setBusy(false);
@@ -389,6 +391,7 @@ export function EngineeringPlanningPage() {
                       projectId={activeProject}
                       demo={demo}
                       busy={busy}
+                      submitError={error}
                       onSubmit={submit}
                       onCurateDesign={curateDesign}
                       onOpen={id => selectItem({ kind: 'decision', id })}

@@ -39,7 +39,8 @@ export interface DecisionTimelineWorkspaceProps {
   projectId: string;
   demo?: boolean;
   busy?: boolean;
-  onSubmit?: (input: PlanningInput) => Promise<void> | void;
+  submitError?: string;
+  onSubmit?: (input: PlanningInput) => Promise<boolean | void> | boolean | void;
   onCurateDesign?: (designId: string) => Promise<void> | void;
   onOpenDetail: (decisionId: string) => void;
 }
@@ -52,6 +53,13 @@ const CATEGORY_LABELS: Record<DecisionCategory, string> = {
 };
 
 const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().trim();
+
+function createMilestoneDraftRef(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `ui-milestone:${crypto.randomUUID()}`;
+  }
+  return `ui-milestone:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function reasonPreview(reason?: string): string {
   if (!reason) return '原记录未说明原因。';
@@ -99,6 +107,7 @@ export function DecisionTimelineWorkspace({
   projectId,
   demo,
   busy,
+  submitError,
   onSubmit,
   onCurateDesign,
   onOpenDetail,
@@ -113,12 +122,19 @@ export function DecisionTimelineWorkspace({
   const canWrite = Boolean(!demo && onSubmit && (
     history.permissions?.includes('write') || history.permissions?.includes('propose')
   ));
-  const canCurate = Boolean(!demo && onCurateDesign && history.permissions?.includes('write') && linkedDesigns.length > 0);
+  const canCurate = Boolean(!demo && onCurateDesign && (
+    history.permissions?.includes('write') || history.permissions?.includes('propose')
+  ) && linkedDesigns.length > 0);
 
   const curatedDecisionsCount = useMemo(
     () => confirmedDecisions.filter(isCuratedDecision).length,
     [confirmedDecisions],
   );
+  const curatedMilestonesCount = useMemo(
+    () => allMilestones.filter(isCuratedMilestone).length,
+    [allMilestones],
+  );
+  const curatedTotalCount = curatedDecisionsCount + curatedMilestonesCount;
   const liveDecisionsCount = confirmedDecisions.length - curatedDecisionsCount;
 
   const [showCurated, setShowCurated] = useState(false);
@@ -141,6 +157,7 @@ export function DecisionTimelineWorkspace({
   const [msGoal, setMsGoal] = useState('');
   const [msTargetDate, setMsTargetDate] = useState('');
   const [msBranchIds, setMsBranchIds] = useState<string[]>([]);
+  const [msDraftRef, setMsDraftRef] = useState<string>(() => createMilestoneDraftRef());
   const [copiedPrompt, setCopiedPrompt] = useState(false);
 
   // 共享元素界面连续性控制器（015-ui-continuity）
@@ -356,19 +373,21 @@ export function DecisionTimelineWorkspace({
   async function handleCreateMilestone(event: React.FormEvent) {
     event.preventDefault();
     if (!onSubmit || !msTitle.trim() || !msGoal.trim()) return;
-    await onSubmit({
+    const saved = await onSubmit({
       type: 'milestone.create',
-      source: { type: 'manual', ref: 'ui-milestone' },
+      source: { type: 'manual', ref: msDraftRef },
       title: msTitle.trim(),
       goalSummary: msGoal.trim(),
       targetDate: msTargetDate.trim() || undefined,
       status: msBranchIds.length > 0 ? 'active' : 'planned',
       branchIds: msBranchIds,
     });
+    if (saved === false) return;
     setMsTitle('');
     setMsGoal('');
     setMsTargetDate('');
     setMsBranchIds([]);
+    setMsDraftRef(createMilestoneDraftRef());
     setAddModalOpen(false);
   }
 
@@ -470,19 +489,19 @@ export function DecisionTimelineWorkspace({
           </div>
 
           <div className="dt-header-right">
-            {curatedDecisionsCount > 0 && (
+            {curatedTotalCount > 0 && (
               <button
                 type="button"
                 className="dt-curated-toggle"
                 aria-pressed={showCurated}
                 onClick={() => setShowCurated(prev => !prev)}
-                title="历史整理记录默认折叠，避免淹没近期实时沉淀的决策"
+                title="历史整理记录默认折叠，避免淹没近期实时沉淀的决策与里程碑"
               >
                 <Archive aria-hidden="true" />
-                <span>{showCurated ? `已含历史整理 ${curatedDecisionsCount}` : `历史整理 ${curatedDecisionsCount}`}</span>
+                <span>{showCurated ? `已含历史整理 ${curatedTotalCount}` : `历史整理 ${curatedTotalCount}`}</span>
               </button>
             )}
-            {curatedDecisionsCount === 0 && canCurate && primaryDesign && (
+            {curatedTotalCount === 0 && canCurate && primaryDesign && (
               <button
                 type="button"
                 className="dt-curated-toggle"
@@ -625,8 +644,8 @@ export function DecisionTimelineWorkspace({
 
             <span className="dt-branch-meta" aria-live="polite">
               <span>当前显示 {visibleDecisionRows.length} 条决策</span>
-              {!showCurated && curatedDecisionsCount > 0 && (
-                <span>· 已折叠 {curatedDecisionsCount} 条历史整理</span>
+              {!showCurated && curatedTotalCount > 0 && (
+                <span>· 已折叠 {curatedTotalCount} 条历史整理</span>
               )}
             </span>
           </div>
@@ -642,13 +661,13 @@ export function DecisionTimelineWorkspace({
                   <button type="button" className="ep-text-button" onClick={() => setQuery('')}>清除搜索条件</button>
                 </p>
               </>
-            ) : liveDecisionsCount === 0 && curatedDecisionsCount > 0 && !showCurated ? (
+            ) : liveDecisionsCount === 0 && curatedTotalCount > 0 && !showCurated ? (
               <>
-                <p>当前尚无新增实时决策，另有 {curatedDecisionsCount} 条历史整理记录已默认折叠</p>
+                <p>当前尚无新增实时决策，另有 {curatedTotalCount} 条历史整理记录已默认折叠</p>
                 <p>为避免首屏被历史资料淹没，整理记录不会自动铺满时间线。你可以随时展开查阅，或在对话中由智能体自然沉淀新决策。</p>
                 <p style={{ marginTop: '0.6rem' }}>
                   <button type="button" className="dt-ms-add-btn" onClick={() => setShowCurated(true)}>
-                    展开 {curatedDecisionsCount} 条历史整理
+                    展开 {curatedTotalCount} 条历史整理
                   </button>
                 </p>
               </>
@@ -1062,6 +1081,12 @@ export function DecisionTimelineWorkspace({
                 <X aria-hidden="true" />
               </button>
             </div>
+
+            {submitError && (
+              <p className="ep-error" role="alert" style={{ margin: '0 0 0.75rem' }}>
+                {submitError}
+              </p>
+            )}
 
             <div className="dt-field">
               <label htmlFor="dt-ms-title">

@@ -85,6 +85,7 @@ export function validatePlainLanguageDecision(fields: {
   title: string;
   summary?: string;
   rationale?: string;
+  humanQuote?: string;
   tradeoff?: string;
   rejectedOption?: string;
   revisitWhen?: string;
@@ -93,6 +94,7 @@ export function validatePlainLanguageDecision(fields: {
     ...inspectField('title', fields.title, true),
     ...inspectField('summary', fields.summary, false),
     ...inspectField('rationale', fields.rationale, false),
+    ...inspectField('humanQuote', fields.humanQuote, false),
     ...inspectField('tradeoff', fields.tradeoff, false),
     ...inspectField('rejectedOption', fields.rejectedOption, false),
     ...inspectField('revisitWhen', fields.revisitWhen, false),
