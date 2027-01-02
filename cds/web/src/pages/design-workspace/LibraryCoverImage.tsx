@@ -46,11 +46,22 @@ function useArtwork<T extends Element>(folder?: boolean) {
   return [ref, visible] as const;
 }
 
-export function LibraryCoverImage({ src, folder, onError }: {
-  src: string; folder?: boolean; onError?: () => void;
+export function LibraryCoverImage({ src, folder, className, onLoad, onError }: {
+  src: string; folder?: boolean; className?: string; onLoad?: () => void; onError?: () => void;
 }) {
   const [image, visible] = useArtwork<HTMLImageElement>(folder);
-  return <img ref={image} src={visible ? src : undefined} alt="" loading="lazy" decoding="async" onError={visible ? onError : undefined} />;
+  return (
+    <img
+      ref={image}
+      className={className}
+      src={visible ? src : undefined}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      onLoad={visible ? onLoad : undefined}
+      onError={visible ? onError : undefined}
+    />
+  );
 }
 
 // Keep a fixed frame in layout. Only mount the decorative paths once near
