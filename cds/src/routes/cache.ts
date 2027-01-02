@@ -4,7 +4,8 @@ import { Router } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { StateService } from '../services/state.js';
-import type { IShellExecutor } from '../types.js';
+import type { BuildProfile, IShellExecutor } from '../types.js';
+import { activeImports } from '../services/legacy-data.js';
 import { combinedOutput } from '../types.js';
 import { retireGeneratedCatalogCaches, mergeRetiredCatalogCaches } from '../services/cache-catalog.js';
 
@@ -67,6 +68,19 @@ function cacheNameFromPath(hostPath: string): string {
 export function createCacheRouter(deps: CacheRouterDeps): Router {
   const { stateService, shell } = deps;
   const router = Router();
+  const retainedNames = () => {
+    const state = stateService.getState?.();
+    const profiles: Partial<BuildProfile>[] = [...stateService.getBuildProfiles()];
+    for (const branch of Object.values(state?.branches || {})) {
+      profiles.push(...(branch.extraProfiles || []), ...Object.values(branch.profileOverrides || {}));
+    }
+    const names = new Set(activeImports(state?.storageInstanceId).map(row => path.basename(row.source)));
+    for (const p of profiles) for (const m of p.cacheMounts || []) {
+      if (!m.storage && m.hostPath) names.add(path.basename(m.hostPath));
+    }
+    return names;
+  };
+  const retained = (name: string) => retainedNames().has(name);
 
   /**
    * GET /api/cache/status
@@ -187,6 +201,9 @@ export function createCacheRouter(deps: CacheRouterDeps): Router {
    */
   router.get('/cache/export', async (req, res) => {
     const name = String(req.query.name || '').trim();
+    if (name && retained(name)) {
+      res.status(409).json({error:'此目录仍有应用挂载声明，请先核实数据归属。'}); req.resume(); return;
+    }
     if(protectedCacheName(name)){res.status(409).json({error:'数据库通行证包含持久账号回收与审计记录，不属于构建缓存。'});req.resume();return;}
     if (!name || !/^[a-z0-9][a-z0-9-]*$/i.test(name)) {
       res.status(400).json({ error: '缺少或非法的 name 参数（只允许字母数字和连字符）' });
@@ -236,6 +253,9 @@ export function createCacheRouter(deps: CacheRouterDeps): Router {
     // pipe 时会自动 resume。
     req.pause();
     const name = String(req.query.name || '').trim();
+    if (name && retained(name)) {
+      res.status(409).json({error:'此目录仍有应用挂载声明，请先核实数据归属。'}); req.resume(); return;
+    }
     if(protectedCacheName(name)){res.status(409).json({error:'数据库通行证包含持久账号回收与审计记录，不属于构建缓存。'});req.resume();return;}
     if (!name || !/^[a-z0-9][a-z0-9-]*$/i.test(name)) {
       res.status(400).json({ error: '缺少或非法的 name 参数' });
@@ -248,7 +268,8 @@ export function createCacheRouter(deps: CacheRouterDeps): Router {
     await shell.exec(`mkdir -p "${CACHE_BASE}"`);
 
     const { spawn } = await import('node:child_process');
-    const tar = spawn('tar', ['-xzf', '-', '--exclude=database-passes', '-C', CACHE_BASE], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const exclusions = [...retainedNames()].flatMap(name => ['--exclude=' + name, '--exclude=./' + name]);
+    const tar = spawn('tar', ['-xzf', '-', '--exclude=database-passes', ...exclusions, '-C', CACHE_BASE], { stdio: ['pipe', 'pipe', 'pipe'] });
     let stderrBuf = '';
     tar.stderr.on('data', (chunk: Buffer) => { stderrBuf += chunk.toString(); });
 
@@ -280,6 +301,9 @@ export function createCacheRouter(deps: CacheRouterDeps): Router {
    */
   router.post('/cache/purge', async (req, res) => {
     const name = String(req.query.name || '').trim();
+    if (name && retained(name)) {
+      res.status(409).json({error:'此目录仍有应用挂载声明，请先核实数据归属。'}); req.resume(); return;
+    }
     if(protectedCacheName(name)){res.status(409).json({error:'数据库通行证包含持久账号回收与审计记录，不属于构建缓存。'});req.resume();return;}
     if (!name || !/^[a-z0-9][a-z0-9-]*$/i.test(name)) {
       res.status(400).json({ error: '缺少或非法的 name 参数' });

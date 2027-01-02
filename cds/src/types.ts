@@ -1003,6 +1003,8 @@ export interface BranchEntry {
   branch: string;
   worktreePath: string;
   /** Per-profile container state */
+  /** Fixed-size local main runtime fingerprints. At most 128 current entries, no history. */
+  mainBootProofs?: string;
   services: Record<string, ServiceState>;
   /** 当前部署候选的独立网络，不改变既有服务网络。 */
   replacementNetwork?: string;

@@ -173,6 +173,7 @@ import { AuditLiveness, recordAuditFailure } from './services/audit-liveness.js'
 import { reconcileSelfUpdateOutcome } from './services/self-update-outcome.js';
 import { resolveStateBootstrapMode, seedStateFromJsonIfAllowed } from './services/state-bootstrap.js';
 import { AutoWakeAdmission } from './services/auto-wake-admission.js';
+import { migratedProfile } from './services/legacy-data.js';
 import { reconcileHostRebootBranch, shouldPruneDeletedBranchStartupResidue } from './services/startup-reconcile.js';
 import { isPreviewInstance, PreviewInstanceShellExecutor } from './services/preview-instance.js';
 import { previewMirrorBlockedByRealData, seedPreviewInstanceDemoData } from './services/preview-instance-seed.js';
@@ -203,7 +204,8 @@ import { pendingDeployRoute, pendingDeployBody } from './services/branch-operati
 // import 顺序、把 config 的 import 挪走，env loading 也仍然先于业务模块求值。
 import './load-env.js';
 import { parseCsv } from './util/parse-csv.js';
-import type { BranchEntry } from './types.js';
+import type { BranchEntry, BuildProfile } from './types.js';
+import { bootExit, enrolled, enrollMain, infrastructureProof, mainCandidate, mainOrder, proofFor, verifyMainStart } from './services/main-recovery.js';
 import { combinedOutput } from './types.js';
 import { backfillReportReadScope } from './services/connection/pairing-service.js';
 import { withAlarmDeliveryHistory } from './services/alarm-delivery-history.js';
@@ -2379,6 +2381,7 @@ config.storageInstanceId = await restoreWithPools({
     return stateService.ensureStorageInstanceId(config.storageInstanceId);
   },
 });
+console.log('[storage] storageInstanceId=' + config.storageInstanceId);
 // 必须先读取已落盘的全局配置。文件预读和后续写入共享同一个最终目录，
 // 其他服务仍在原有位置才应用目录覆盖。
 const customEnv = stateService.getCustomEnv();
@@ -2921,7 +2924,7 @@ const containerService = new ContainerService(shell, config, {
     return ids.length === 1 ? servingRuntime(branch.services[ids[0]]) || undefined : undefined;
   },
   storageBirthRequirements: (plan) => stateService.storageBirthRequirements(plan),
-  resolveProfileStorage: (entry,profile) => stateService.resolvePublishedProfileStorage(entry,profile),
+  resolveProfileStorage: (entry,profile) => migratedProfile(stateService.resolvePublishedProfileStorage(entry,profile), entry, config.storageInstanceId),
   getAppContainerName: (branchId, profileId) => stateService.getBranch(branchId)?.services[profileId]?.containerName,
   // Week 4.9 多项目网络隔离：从 StateService 取 project.dockerNetwork。
   // ContainerService 不直接依赖 StateService（避免循环导入）,通过这个轻量
@@ -4837,18 +4840,56 @@ janitorService.setRemoveFn(async id => {
       const eligible = () => canInspectPreview(branch);
       if (!eligible()) continue;
       let recorded = false;
-      for (const [profileId, svc] of Object.entries(branch.services)) {
+      const main = branch.branch === 'main' && config.mode !== 'executor' && !isPreviewInstance();
+      const available = () => eligible() && !stateService.getDeploymentRuns({branchId:branch.id})
+        .some(run => !DEPLOYMENT_RUN_TERMINAL_STATUSES.has(run.status))
+        && !stateService.getReleaseRuns({projectId:branch.projectId})
+          .some(run => ['queued','running','healthchecking','rollback_running'].includes(run.status));
+      const profiles = () => stateService.getEffectiveProfilesForBranch(branch).map(raw => {
+        const p = resolveEffectiveProfile(raw,branch);
+        return migratedProfile(stateService.resolvePublishedProfileStorage(branch,p),branch,config.storageInstanceId);
+      });
+      const host = () => ({ shell, instance, network:stateService.getProject(branch.projectId)?.dockerNetwork || config.dockerNetwork,
+        repo:stateService.getCacheRepoRoot(), storageInstanceId:config.storageInstanceId, births: stateService.storageBirthRequirements.bind(stateService) });
+      const probe = (port:number, p?:BuildProfile) => containerService.waitForReadiness(port,
+        { ...(p ? p.readinessProbe : {noHttp:true}), timeoutSeconds:3, intervalSeconds:1 });
+      const services = main ? mainOrder(branch,stateService.getEffectiveProfilesForBranch(branch).map(p => resolveEffectiveProfile(p,branch)))
+        : Object.entries(branch.services);
+      for (const [profileId, svc] of services) {
         if (branch.replicaSets?.[profileId] || svc.pendingRuntime || svc.profileId !== profileId) continue;
         const found = discovery.containers.get(branch.id + '/' + profileId);
-        if (!discovery.ok || !found || (found.running && (!svc.previewRecovery || svc.previewRecovery.phase === 'observing'))) continue;
+        if (!discovery.ok || !found || (!main && found.running && (!svc.previewRecovery || svc.previewRecovery.phase === 'observing'))) continue;
         if (branchOperationCoordinator.getActiveOperations(branch.id).length) continue;
         let archive = false;
         try {
           const raw = stateService.getEffectiveProfilesForBranch(branch).find(p => p.id === profileId);
           if (!raw) continue;
           const profile = resolveEffectiveProfile(raw, branch);
+          if (main && !available()) continue;
+          if (main && found.running && (!svc.previewRecovery || svc.previewRecovery.phase === 'observing')) {
+            if (!mainCandidate(branch,svc)) continue;
+            const effective = profiles().find(p => p.id === profileId);
+            if (!effective || enrolled(branch,svc,effective)) continue;
+            const current = () => available() && !branchOperationCoordinator.getActiveOperations(branch.id).length;
+            if (await enrollMain(host(),branch,svc,effective,found,current,() => probe(svc.hostPort,profile),
+              () => infrastructureProof(host(),branch,effective,profiles(),stateService.getInfraServicesForProject(branch.projectId),probe))) {
+              stateService.save([{kind:'branches',id:branch.id}]);
+              await stateService.flush(branch.projectId);
+              activeServerEventLogStore?.record({category:'container',severity:'info',source:'auto-restart',
+                action:'app.main.enrolled',projectId:branch.projectId,branchId:branch.id,profileId,message:'已确认主干容器与存储归属'});
+            }
+            continue;
+          }
+          const proof = main && proofFor(branch,svc);
+          const verified = () => {
+            if (!proof || proofFor(branch,svc)?.proof !== proof.proof || !available()) return false;
+            const p = profiles().find(a => a.id === profileId);
+            return !!p && enrolled(branch,svc,p);
+          };
+          const boot = proof && Date.now() - os.uptime() * 1000;
           await healPreviewService(branch, svc, found, {
-            eligible,
+            eligible: proof ? verified : main ? available : eligible,
+            bootExit: proof && boot ? row => bootExit(row,boot,proof.at) : undefined,
             acquire: () => beginBackgroundBranchOperation({
               branchId: branch.id, kind: 'auto-restart', trigger: 'system', actor: 'auto-restart',
               profileId, source: 'auto-restart.tick', reason: '复核原预览容器及服务就绪状态',
@@ -4894,6 +4935,13 @@ janitorService.setRemoveFn(async id => {
             inspect: id => inspectOwnedRuntime(cmd => shell.exec(cmd, { timeout: 5000, executionLane: 'observation' }),
               id, branch, profileId, instance),
             start: async (id, beforeStart) => {
+              if (proof) {
+                const current = profiles();
+                const p = current.find(a => a.id === profileId);
+                if (!p || !await verifyMainStart(host(),branch,svc,p,current,
+                  stateService.getInfraServicesForProject(branch.projectId),probe)) throw Error('main-runtime-unconfirmed');
+                beforeStart();
+              }
               if (!('execOwnedOperation' in shell) || !shell.execOwnedOperation) return false;
               return (await shell.execOwnedOperation('docker start ' + id, { timeout: 20_000, beforeStart })).exitCode === 0;
             },
