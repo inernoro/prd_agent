@@ -10,6 +10,7 @@ import { coeditOutcomes } from '../../../../src/shared/design-feedback';
 import { designArtifact } from './design-ui';
 import { ReadableNotes } from './DesignMarkdown';
 import { coeditsByRegion, type CoeditNote, deploymentFor, mentionedRuns, missingChecks, nextStep, recordGroups, roundFacts, roundQuotes, slotNames, type Group, type Line, type TraceLink } from './record-model';
+import { cleanPlainHeadline } from '../../../../src/shared/engineering-planning-text';
 import { DesignArchive } from './DesignArchive';
 import './record-timeline.css';
 
@@ -570,7 +571,12 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
     !opened.includes(row.key) && !crossVersion(row.lines[0]) && row.decision ? row.decision : row.lines[0]);
   const titleFor = (line: Line) => expanded && !lateNote(line) && !crossVersion(line) && line !== source(topics.get(line.topic)!)
     ? roleName(line.who) + ' · ' + line.action + ' · ' + brief(line.text) : progress(line);
-  const navLabels = timeline.map(titleFor);
+  const navLabels = timeline.map(line => {
+    const raw = titleFor(line);
+    if (expanded) return raw;
+    const cleaned = cleanPlainHeadline(raw);
+    return cleaned.metaTags.length > 0 ? cleaned.headline : raw;
+  });
   const prefixes = new Map<string, number>();
   for (const text of navLabels) {
     const prefix = text.slice(0, 24);
@@ -735,10 +741,20 @@ export function RecordTimeline({ renderHeader, entry, version, requirement, onVi
               <button data-fork onClick={() => graph(row.key)}><GitFork />{branchSummary(row)}</button>}
           </div>
         </article>;
-        return <article key={row.key} data-node={i}><i>{event ? <GitFork /> : <MessagesSquare />}</i>
+        const rawHeading = progress(line);
+        const cleanedHeading = cleanPlainHeadline(rawHeading);
+        const hasNoiseTags = cleanedHeading.metaTags.length > 0;
+        const displayHeading = hasNoiseTags ? cleanedHeading.headline : rawHeading;
+        return <article key={row.key} data-node={i} data-key-card="1"><i>{event ? <GitFork /> : <MessagesSquare />}</i>
           <time>{date(line.at).slice(0, 5)}<br />{date(line.at).slice(-5)}</time>
           <small>{supplement ? <><Role who={line.who} /> 补充 · V{line.version}</> : cross ? '原讨论始于 V' + line.raisedIn : 'V' + line.version + ' · ' + (event ? '提议 · ' + event.start.goal : '原始讨论')}　<span className="rt-mobile">{date(line.at)}</span></small>
-          <h2><RecordExcerpt narrowRecord={narrowRecord} aria-expanded={open} onClick={() => change(i)}>{progress(line)}</RecordExcerpt></h2>
+          <h2><RecordExcerpt narrowRecord={narrowRecord} aria-expanded={open} onClick={() => change(i)}>{displayHeading}</RecordExcerpt></h2>
+          {hasNoiseTags && (
+            <div className="rt-eng-tags" aria-label="关联工程标记">
+              {cleanedHeading.versionTag && <span className="rt-eng-tag">{cleanedHeading.versionTag}</span>}
+              {cleanedHeading.metaTags.map(tag => <span className="rt-eng-tag" key={tag}>{tag}</span>)}
+            </div>
+          )}
           {supplement && continuity(line)}
           {(supplement || cross || line === first) && traceButton(line)}
           {supplement && <RecordExcerpt narrowRecord={narrowRecord} className="rt-report" onClick={() => show(first)}>

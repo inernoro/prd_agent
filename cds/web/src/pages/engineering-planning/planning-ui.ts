@@ -37,6 +37,7 @@ export const events: Record<PlanningEventKind, string> = {
   dup_flagged: '巡检发现疑似重复', planned: '排入计划',
   hit: '又踩到一次', branch_moved: '改挂决策', proposed: '提出', accepted: '确认', rejected: '驳回', withdrawn: '撤回',
   amended: '补充说明', reviewed: '复核', superseded: '取代', deprecated: '废弃', step_added: '添加步骤', step_changed: '更新步骤',
+  reached: '里程碑达成', captured: '自然沉淀', curated: '历史整理',
 };
 export const shortId = (id: string) => id.split('-').slice(0, 2).join('-');
 export const closedDebt = (status: DebtStatus) => status === 'repaid' || status === 'dropped';

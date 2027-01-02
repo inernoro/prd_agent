@@ -7,7 +7,7 @@ const route = '/projects/:projectId/planning';
 
 export function normalizedPlanningPath(value: unknown): string | undefined {
   const path = String(value ?? '').split('?')[0].replace(/^\/_cds\/api\//i, '/api/').replace(/\/+$/, '');
-  const match = path.match(/^\/api\/projects\/[^/]+\/planning(?:\/(capabilities|commands|decisions|decision-confirmations|changes|preview|debts|stats|evidence|duplicates|import-preview|checkup)(\/[^/]+)?)?$/i);
+  const match = path.match(/^\/api\/projects\/[^/]+\/planning(?:\/(capabilities|commands|decisions|milestones|curate-design|decision-confirmations|changes|preview|debts|stats|evidence|duplicates|import-preview|checkup)(\/[^/]+)?)?$/i);
   if (!match) return undefined;
   if (match[1]?.toLowerCase() === 'decision-confirmations' && ['/review', '/confirm'].includes(match[2]?.toLowerCase())) {
     return '/api/projects/:projectId/planning/decision-confirmations' + match[2].toLowerCase();
@@ -51,12 +51,20 @@ export function createEngineeringPlanningRouter(deps: {
     };
   }
   router.get(route, handler(async (req, res, projectId, actor) => res.json(req.query.view === 'history'
-    ? await deps.service.decisionHistory(projectId)
+    ? await deps.service.decisionHistory(projectId, actor)
     : await deps.service.board(projectId, actor, req.query.timeline === '1'))));
   router.get(`${route}/capabilities`, handler((_req, res, projectId, actor) => res.json(deps.service.capabilities(projectId, actor))));
   router.get(`${route}/decisions`, handler(async (req, res, projectId) => res.json(await deps.service.decisions(projectId, req.query))));
+  router.get(`${route}/milestones`, handler(async (_req, res, projectId) => res.json(await deps.service.milestones(projectId))));
   const confirmations = route + '/decision-confirmations';
   const smallBody = express.json({ limit: '4kb' });
+  router.post(`${route}/curate-design`, smallBody, handler(async (req, res, projectId, actor) => {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body as Record<string, unknown> : {};
+    const designId = planningId(body.designId, 'designId');
+    const requestId = body.requestId === undefined ? `curate:${designId}` : planningId(body.requestId, 'requestId');
+    const receipt = await deps.service.curateFromDesign(projectId, actor, designId, requestId);
+    res.status(receipt.reused ? 200 : 201).json(receipt);
+  }));
   router.post(confirmations, smallBody, handler(async (req, res, projectId, actor) => {
     const { proposalId, expectedVersion } = parseConfirmationRequest(req.body);
     res.status(201).json(await deps.service.requestDecisionConfirmation(projectId, actor, proposalId, expectedVersion));

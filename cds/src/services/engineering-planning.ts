@@ -1,14 +1,16 @@
 import { planningPressure } from './planning-pressure.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { confirmationDraft, confirmationStatus, issueConfirmation, requireActiveConfirmation, requireConfirmationAgent } from './engineering-planning-confirmations.js';
+import { extractCuratedPlanningFromDesign } from './engineering-planning-curation.js';
 import {
   decisionSubjectKinds, debtPriorities, planningClosureDays, planningDebtSorts, planningDebtViews, planningPermissions, planningSourceTypes, planningVerificationState,
   type PlanningActor, type PlanningBoard, type PlanningCapabilities, type PlanningDebtView,
   type PlanningCheckup, type PlanningCheckupRead, type PlanningCheckupReadResult,
   type PlanningCounts, type PlanningDebt, type PlanningDebtDetail, type PlanningDebtList, type PlanningDecisionSearch,
   type DecisionRecap, type PlanningDecisionHistory, type DecisionConfirmationReview, type DecisionConfirmationStatus,
-  type PlanningDesignLink, type PlanningPlan, type PlanningReceipt, type PlanningStats,
+  type PlanningDesignLink, type PlanningMilestone, type PlanningPlan, type PlanningProjectBranch, type PlanningReceipt, type PlanningStats,
 } from '../shared/engineering-planning.js';
+import type { DesignEntry } from '../shared/design-workspace.js';
 import { PlanningMutation, planningSweepActor, planningToday, sharesRepaymentCriteria, unpaid, type GithubRemovalCheck, type PlanningState } from './engineering-planning-domain.js';
 import { buildPlanningAnalytics, eventDelta, matchesBranch } from './engineering-planning-analytics.js';
 import { checkupDuplicatePairs, duplicatePresentAtBaseline, planningDuplicateKey } from './engineering-planning-checkup.js';
@@ -25,7 +27,9 @@ export { FileEngineeringPlanningStore, MongoEngineeringPlanningStore } from './e
 function decisionAcceptances(events: PlanningState['events']) {
   const accepted = new Map<string, string>();
   for (const event of events) {
-    if (event.entity === 'decision' && event.type === 'accepted') accepted.set(event.entityId, event.at);
+    if (event.entity === 'decision' && (event.type === 'accepted' || event.type === 'captured' || event.type === 'curated')) {
+      accepted.set(event.entityId, event.at);
+    }
   }
   return accepted;
 }
@@ -34,12 +38,13 @@ const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(valu
 const DAY = 86_400_000;
 
 function empty(): PlanningState {
-  return { revision: 0, debts: new Map(), decisions: new Map(), plans: new Map(), proposals: new Map(), events: [], receipts: new Map(), pullRequests: new Map() };
+  return { revision: 0, debts: new Map(), decisions: new Map(), milestones: new Map(), plans: new Map(), proposals: new Map(), events: [], receipts: new Map(), pullRequests: new Map() };
 }
 
 function draft(base: PlanningState) {
   return {
     revision: base.revision, debts: new Map(base.debts), decisions: new Map(base.decisions),
+    milestones: new Map(base.milestones ?? []),
     plans: new Map(base.plans), proposals: new Map(base.proposals), events: [...base.events], receipts: new Map(base.receipts),
     assets: new Map(base.assets), pullRequests: new Map(base.pullRequests),
     decisionConfirmations: new Map(base.decisionConfirmations),
@@ -52,6 +57,7 @@ function applyOne(state: ReturnType<typeof draft>, commit: EngineeringPlanningCo
   if (commit.projectId !== projectId || commit.revision !== state.revision + 1) throw new Error('Planning history is incomplete');
   for (const row of commit.debts) state.debts.set(row.id, row);
   for (const row of commit.decisions) state.decisions.set(row.id, row);
+  for (const row of commit.milestones ?? []) state.milestones.set(row.id, row);
   for (const row of commit.plans) state.plans.set(row.id, row);
   for (const row of commit.proposals) state.proposals.set(row.id, row);
   if (commit.decisionConfirmation) state.decisionConfirmations.set(commit.decisionConfirmation.proposalId, commit.decisionConfirmation);
@@ -131,7 +137,11 @@ export class EngineeringPlanningService {
   constructor(private readonly store: EngineeringPlanningStore, private readonly now = () => new Date(), private readonly github?: {
     repositoryFor: (projectId: string) => string | undefined; previewFor?: PlanningPreviewResolver;
     defaultBranchFor?: (projectId: string) => string | null | undefined; fileAnchorProbe?: PlanningFileAnchorProbe;
-  }, private readonly designLinksFor?: (projectId: string) => Promise<PlanningDesignLink[]>) {}
+  }, private readonly designLinksFor?: (projectId: string) => Promise<PlanningDesignLink[]>, private readonly extras?: {
+    branchesFor?: (projectId: string) => PlanningProjectBranch[] | Promise<PlanningProjectBranch[]>;
+    designEntryFor?: (projectId: string, designId: string) => Promise<DesignEntry | undefined>;
+    publicOrigin?: () => string | undefined;
+  }) {}
 
   private async load(projectId: string, revision?: number): Promise<PlanningState> {
     const base = this.latest.get(projectId) ?? empty();
@@ -296,8 +306,30 @@ export class EngineeringPlanningService {
         pullRequests = applyPullRequestObservation(state.pullRequests, observation);
         if (!pullRequests.length) return state;
       }
+      const promotedDecisions = [];
+      const mergedBranches = new Map<string, string>();
+      for (const pr of pullRequests) {
+        if (pr.state === 'merged' && pr.headBranch) {
+          mergedBranches.set(pr.headBranch, pr.mergedAt ?? this.now().toISOString());
+        }
+      }
+      if (mergedBranches.size > 0) {
+        const nowIso = this.now().toISOString();
+        for (const decision of state.decisions.values()) {
+          if (decision.track === 'branch' && decision.branch && mergedBranches.has(decision.branch)) {
+            promotedDecisions.push({
+              ...decision,
+              version: decision.version + 1,
+              updatedAt: nowIso,
+              track: 'main' as const,
+              mergedFromBranch: decision.branch,
+              mergedAt: mergedBranches.get(decision.branch),
+            });
+          }
+        }
+      }
       if (await this.publish(state, { projectId, revision: state.revision + 1,
-        pullRequests, debts: [], decisions: [], plans: [], proposals: [], events: [] })) {
+        pullRequests, debts: [], decisions: promotedDecisions, plans: [], proposals: [], events: [] })) {
         planningPressure.committed++;
         return this.latest.get(projectId)!;
       }
@@ -547,11 +579,12 @@ export class EngineeringPlanningService {
     const approval = command.type === 'proposal.accept' || command.type === 'proposal.reject'
       || command.type === 'proposal.confirm-decision' || (command.type === 'decision.change' && command.change === 'accepted');
     const proposing = command.type === 'proposal.submit' || command.type === 'proposal.withdraw';
-    const need = approval ? 'approve' : proposing ? 'propose' : 'write';
+    const agentCapture = command.type === 'decision.capture' || command.type === 'milestone.create' || command.type === 'milestone.update';
+    const need = approval ? 'approve' : proposing ? 'propose' : agentCapture ? (actor.permissions.includes('write') ? 'write' : 'propose') : 'write';
     // A project writer must not be able to replace or retire an approved decision outside member review.
     const memberOnly = approval || command.type === 'decision.change';
     if (!actor.permissions.includes(need) || (memberOnly && actor.kind !== 'human') || (actor.kind === 'agent' && !actor.projectCollaborator
-      && !proposing && command.type !== 'debt.create')) {
+      && !proposing && !agentCapture && command.type !== 'debt.create' && command.type !== 'decision.curate-batch')) {
       rejectPlanning(403, 'write_forbidden', memberOnly ? '请由该项目有确认权限的成员处理' : '当前授权不允许此操作，请检查项目权限');
     }
     const key = hash([actor.kind, actor.id, command.requestId]);
@@ -595,7 +628,11 @@ export class EngineeringPlanningService {
   }
 
   async board(projectId: string, actor: PlanningActor, includeTimeline = false): Promise<PlanningBoard> {
-    const [state, designs] = await Promise.all([this.load(projectId), this.designLinksFor?.(projectId)]);
+    const [state, designs, projectBranches] = await Promise.all([
+      this.load(projectId),
+      this.designLinksFor?.(projectId),
+      this.extras?.branchesFor?.(projectId),
+    ]);
     const now = this.now();
     const today = planningToday(now);
     const pullRequests = this.projectPullRequests(projectId, state, now);
@@ -618,6 +655,7 @@ export class EngineeringPlanningService {
       debtEvents: state.events.filter(event => event.entity === 'debt' && event.at >= timelineStart)
         .map(({ entity, entityId, type, at }) => ({ entity, entityId, type, at })),
     } : undefined;
+    const milestones = [...(state.milestones?.values() ?? [])].sort(order);
     return {
       ...this.capabilities(projectId, actor),
       ...projectDebtNavigation(state, today),
@@ -629,6 +667,8 @@ export class EngineeringPlanningService {
         const acceptedAt = acceptances.get(decision.id);
         return { ...decision, ...(acceptedAt ? { acceptedAt } : {}), ...(linked.length ? { pullRequests: linked } : {}) };
       }),
+      ...(milestones.length ? { milestones } : {}),
+      ...(projectBranches?.length ? { projectBranches } : {}),
       ...(pullRequests.length ? { pullRequests } : {}),
       ...(designs?.length ? { designs } : {}),
       plans: [...state.plans.values()].sort(order).map(plan => planProjection(plan, state.debts, designById, hasCurrentSignature)),
@@ -638,22 +678,76 @@ export class EngineeringPlanningService {
     };
   }
 
-  async decisionHistory(projectId: string): Promise<PlanningDecisionHistory> {
-    const state = await this.load(projectId);
+  async decisionHistory(projectId: string, actor?: PlanningActor): Promise<PlanningDecisionHistory> {
+    const [state, designs, projectBranches] = await Promise.all([
+      this.load(projectId),
+      this.designLinksFor?.(projectId),
+      this.extras?.branchesFor?.(projectId),
+    ]);
+    const now = this.now();
+    const today = planningToday(now);
+    const pullRequests = this.projectPullRequests(projectId, state, now);
     const accepted = decisionAcceptances(state.events);
     const decisions: DecisionRecap[] = [];
     for (const row of state.decisions.values()) {
       // A draft can be retired without ever having been adopted.
       const at = accepted.get(row.id);
       if (row.status === 'proposed' || (row.status !== 'accepted' && !at)) continue;
-      const { id, title, summary, chosenOption, rationale, status, aliases, appliesTo } = row;
+      const linkedPrs = pullRequests.filter(pr => pr.decisionIds.includes(row.id));
+      const {
+        id, title, summary, chosenOption, rationale, status, aliases, appliesTo,
+        category, track, branch, branchTitle, mergedFromBranch, mergedAt, milestoneId,
+        owner, agent, humanQuote, tradeoff, rejectedOption, revisitWhen, engScope,
+        captureOrigin, consequences, options, provenance, links, pullRequest, source, createdAt,
+      } = row;
       const occurred = row.provenance?.level !== 'inferred' ? row.provenance?.occurredOn : undefined;
-      decisions.push({ id, title, summary, chosenOption, rationale, status, aliases, appliesTo,
+      decisions.push({
+        id, title, summary, chosenOption, rationale, status, aliases, appliesTo,
+        category, track, branch, branchTitle, mergedFromBranch, mergedAt, milestoneId,
+        owner, agent, humanQuote, tradeoff, rejectedOption, revisitWhen, engScope,
+        captureOrigin, consequences, options, provenance, links, pullRequest, source, createdAt,
+        ...(linkedPrs.length ? { pullRequests: linkedPrs } : {}),
         day: occurred ?? planningToday(new Date(at ?? row.createdAt)),
-        dateSource: occurred ? 'decision' : at ? 'acceptance' : 'entry' });
+        dateSource: occurred ? 'decision' : at ? 'acceptance' : 'entry',
+      });
     }
-    decisions.sort((a, b) => b.day.localeCompare(a.day) || a.id.localeCompare(b.id));
-    return { projectId, decisions };
+    decisions.sort((a, b) => b.day.localeCompare(a.day) || (b.createdAt ?? '').localeCompare(a.createdAt ?? '') || a.id.localeCompare(b.id));
+    const milestones = [...(state.milestones?.values() ?? [])].sort((a, b) => {
+      if (a.status === 'reached' && b.status !== 'reached') return 1;
+      if (a.status !== 'reached' && b.status === 'reached') return -1;
+      return (a.targetDate ?? '9999-12-31').localeCompare(b.targetDate ?? '9999-12-31') || b.updatedAt.localeCompare(a.updatedAt);
+    });
+    return {
+      projectId,
+      today,
+      ...(actor ? { permissions: this.capabilities(projectId, actor).permissions } : {}),
+      decisions,
+      ...(milestones.length ? { milestones } : {}),
+      ...(projectBranches?.length ? { projectBranches } : {}),
+      ...(designs?.length ? { designs } : {}),
+    };
+  }
+
+  async milestones(projectId: string): Promise<{ projectId: string; items: PlanningMilestone[] }> {
+    const state = await this.load(projectId);
+    const items = [...(state.milestones?.values() ?? [])].sort(order);
+    return { projectId, items };
+  }
+
+  async curateFromDesign(projectId: string, actor: PlanningActor, designId: string, requestId: string): Promise<PlanningReceipt> {
+    if (!this.extras?.designEntryFor) {
+      rejectPlanning(501, 'not_supported', '当前环境未挂载设计稿整理能力');
+    }
+    const entry = await this.extras.designEntryFor(projectId, designId);
+    if (!entry) rejectPlanning(404, 'not_found', `未找到同项目的设计稿 ${designId}`);
+    const bundle = extractCuratedPlanningFromDesign(entry, projectId, this.extras.publicOrigin?.() ?? '');
+    return this.command(projectId, actor, {
+      type: 'decision.curate-batch',
+      requestId,
+      sourceDesignId: entry.id,
+      milestones: bundle.milestones.map(m => ({ source: m.source, ...m.draft })),
+      decisions: bundle.decisions.map(d => ({ source: d.source, ...d.draft })),
+    });
   }
 
   async decisions(projectId: string, query: DecisionQuery): Promise<PlanningDecisionSearch> {

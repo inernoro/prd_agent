@@ -218,7 +218,15 @@ export function EngineeringPlanningPage() {
         if (approved?.kind === 'plan') setConfirmedPlan({ id: approved.id, projectId: receipt.projectId });
       } else if (input.type === 'proposal.reject') setNotice('提案已驳回');
       else if (input.type === 'debt.repay') setNotice('已记录偿还证据');
-      else if ('items' in receipt.result) {
+      else if (input.type === 'milestone.create') setNotice('已添加里程碑');
+      else if (input.type === 'milestone.update') setNotice('已更新里程碑');
+      else if (input.type === 'milestone.reach') setNotice('里程碑已标记为达成');
+      else if (input.type === 'decision.capture') setNotice('已沉淀关键决策');
+      else if ('milestones' in receipt.result && 'decisions' in receipt.result) {
+        const msCount = receipt.result.milestones.filter(item => item.status === 'created').length;
+        const decCount = receipt.result.decisions.filter(item => item.status === 'created').length;
+        setNotice(`已整理历史记录 · 里程碑 ${msCount} 个 · 决策 ${decCount} 条（均标记为「历史整理」）`);
+      } else if ('items' in receipt.result) {
         const imported = receipt.result.items.filter(item => item.status === 'created').length;
         setNotice(`已导入 ${imported} 笔 · 已存在 ${receipt.result.items.length - imported} 笔`);
         setImportBatch(receipt.result.batchId ?? '');
@@ -226,6 +234,30 @@ export function EngineeringPlanningPage() {
         setNotice(`巡检完成 · 关闭 ${receipt.result.closed.length} 笔 · 缓冲期内 ${receipt.result.pending.length} 笔`);
       } else setNotice(`${receipt.reused ? '已存在' : '已保存'} · ${shortId(receipt.result.id)}`);
       setPages([]);
+      refresh();
+    } catch (failure) {
+      setError(planningError(failure));
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }
+  async function curateDesign(designId: string) {
+    if (!target || working.current) return;
+    working.current = true;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const receipt = await apiRequest<PlanningReceipt>(`${target}/curate-design`, {
+        method: 'POST',
+        body: { designId, requestId: crypto.randomUUID() },
+      });
+      if ('milestones' in receipt.result && 'decisions' in receipt.result) {
+        const msCount = receipt.result.milestones.filter(item => item.status === 'created').length;
+        const decCount = receipt.result.decisions.filter(item => item.status === 'created').length;
+        setNotice(`已从设计稿整理历史记录 · 新增里程碑 ${msCount} 个、决策 ${decCount} 条（已标记为「历史整理」并默认折叠）`);
+      } else {
+        setNotice('已完成设计稿历史整理');
+      }
       refresh();
     } catch (failure) {
       setError(planningError(failure));
@@ -350,7 +382,17 @@ export function EngineeringPlanningPage() {
                 : history.data.projectId !== activeProject || !Array.isArray(history.data.decisions)
                   || history.data.decisions.some(row => !row.day || !row.dateSource)
                   ? <ReadStatus loading={false} error="无法核对决策记录，请刷新重试。" onRetry={refresh} />
-                  : <DecisionHistory key={activeProject} decisions={history.data.decisions} onOpen={id => selectItem({ kind: 'decision', id })} />}
+                  : <DecisionHistory
+                      key={activeProject}
+                      decisions={history.data.decisions}
+                      history={history.data}
+                      projectId={activeProject}
+                      demo={demo}
+                      busy={busy}
+                      onSubmit={submit}
+                      onCurateDesign={curateDesign}
+                      onOpen={id => selectItem({ kind: 'decision', id })}
+                    />}
               {selected && !data && <ReadStatus loading={board.loading} error={board.error} onRetry={refresh} />}
             </>
           : board.error || !data ? <ReadStatus loading={board.loading} error={board.error} onRetry={refresh} />

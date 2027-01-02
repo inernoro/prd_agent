@@ -2,7 +2,7 @@ import {
   FileProjectRevisionStore, MongoProjectRevisionStore, PROJECT_REVISION_BATCH_SIZE, type ProjectRevisionAsset, type ProjectRevisionStore,
 } from './project-revision-store.js';
 import type {
-  PlanningDebt, PlanningDecision, PlanningEvent, PlanningPlan, PlanningProposal, PlanningReceipt,
+  PlanningDebt, PlanningDecision, PlanningEvent, PlanningMilestone, PlanningPlan, PlanningProposal, PlanningReceipt,
 } from '../shared/engineering-planning.js';
 import { planningPullRequestKey, type PlanningPullRequestSnapshot } from './engineering-planning-pull-requests.js';
 import type { PlanningNoticeRecord } from './engineering-planning-checkup.js';
@@ -21,6 +21,7 @@ export interface EngineeringPlanningCommit {
   request?: EngineeringPlanningCommandRequest | { key: string; internal: true };
   debts: PlanningDebt[];
   decisions: PlanningDecision[];
+  milestones?: PlanningMilestone[];
   plans: PlanningPlan[];
   proposals: PlanningProposal[];
   decisionConfirmation?: DecisionConfirmation;
@@ -44,7 +45,7 @@ type PlanningIndexRow = Omit<EngineeringPlanningCommit, 'pullRequests'> & {
 };
 type SnapshotRow = Pick<EngineeringPlanningCommit, 'projectId' | 'revision' | 'pullRequests'>;
 const planningFields = {
-  projectId: 1, revision: 1, request: 1, debts: 1, decisions: 1, plans: 1, proposals: 1, events: 1,
+  projectId: 1, revision: 1, request: 1, debts: 1, decisions: 1, milestones: 1, plans: 1, proposals: 1, events: 1,
   notices: 1, duplicateBaselineRevision: 1, reportedDuplicatePairs: 1, decisionConfirmation: 1,
 } satisfies Record<Exclude<keyof EngineeringPlanningCommit, 'assets' | 'pullRequests'>, 1>;
 

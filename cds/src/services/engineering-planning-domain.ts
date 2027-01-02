@@ -3,7 +3,7 @@ import { fileAnchorPath } from './engineering-planning-file-anchors.js';
 import { createCheckupNotices, planningDuplicateKey, type PlanningNoticeRecord } from './engineering-planning-checkup.js';
 import type {
   Criterion, DebtDraft, DecisionDraft, LegacyDebtOrigin, PlanDraft, PlanningCommand, PlanningCommitResult,
-  PlanningAnchorTarget, PlanningCheckupNotice, PlanningDebtAnchor, PlanningGithubFileRemovalProof, PlanningSweepResult, PlanningVerification,
+  PlanningAnchorTarget, PlanningCheckupNotice, PlanningCurateBatchResult, PlanningDebtAnchor, PlanningGithubFileRemovalProof, PlanningMilestone, PlanningMilestoneDraft, PlanningSweepResult, PlanningVerification,
   PlanningDebt, PlanningDebtDistinction, PlanningDecision, PlanningEvent, PlanningEvidence, PlanningIdentity, PlanningImportPreview,
   PlanningPlan, PlanningProposal, PlanningSource, PlanningStep, PlanningStepDraft, Repayment,
 } from '../shared/engineering-planning.js';
@@ -16,6 +16,7 @@ export type PlanningState = {
   revision: number;
   debts: Map<string, PlanningDebt>;
   decisions: Map<string, PlanningDecision>;
+  milestones?: Map<string, PlanningMilestone>;
   plans: Map<string, PlanningPlan>;
   proposals: Map<string, PlanningProposal>;
   decisionConfirmations?: Map<string, DecisionConfirmation>;
@@ -28,8 +29,8 @@ export type PlanningState = {
   reportedDuplicatePairs?: Set<string>;
 };
 
-type Entity = PlanningDebt | PlanningDecision | PlanningPlan | PlanningProposal;
-type Changes = Pick<EngineeringPlanningCommit, 'debts' | 'decisions' | 'plans' | 'proposals' | 'events' | 'assets' | 'notices' | 'reportedDuplicatePairs'>;
+type Entity = PlanningDebt | PlanningDecision | PlanningMilestone | PlanningPlan | PlanningProposal;
+type Changes = Pick<EngineeringPlanningCommit, 'debts' | 'decisions' | 'milestones' | 'plans' | 'proposals' | 'events' | 'assets' | 'notices' | 'reportedDuplicatePairs'>;
 type DebtChange = Extract<PlanningCommand, { debtId: string }>;
 type DecisionChange = Omit<Extract<PlanningCommand, { type: 'decision.change' }>, 'type' | 'requestId'>;
 type EventDetail = Omit<PlanningEvent, 'id' | 'at' | 'actor' | 'projectId' | 'entity' | 'entityId' | 'type'>;
@@ -216,16 +217,149 @@ export class PlanningMutation {
     return { projectId: this.projectId, items };
   }
 
-  private newDecision(draft: DecisionDraft, source: PlanningSource, attribution?: EventDetail, status: 'proposed' | 'accepted' = 'proposed') {
-    const found = [...this.state.decisions.values()].find(row => sourceMatches(row.source, source)
-      && (!attribution?.proposal || proposalTitleKey(row.title) === proposalTitleKey(draft.title)));
-    if (found && status === 'accepted') closed('此来源已有同名决策，请核对原记录后再处理');
+  private inferDecisionTrack(draft: DecisionDraft): 'main' | 'branch' {
+    if (draft.track) return draft.track;
+    const branch = draft.branch?.trim();
+    if (!branch || branch === 'main' || branch === 'master') return 'main';
+    return 'branch';
+  }
+
+  private newDecision(
+    draft: DecisionDraft,
+    source: PlanningSource,
+    attribution?: EventDetail,
+    status: 'proposed' | 'accepted' = 'proposed',
+    eventKind?: PlanningEvent['type'],
+  ) {
+    const matches = (row: PlanningDecision) => sourceMatches(row.source, source)
+      && (!attribution?.proposal || proposalTitleKey(row.title) === proposalTitleKey(draft.title));
+    const found = this.changes.decisions.find(matches) ?? [...this.state.decisions.values()].find(matches);
+    if (found && status === 'accepted' && !eventKind) closed('此来源已有同名决策，请核对原记录后再处理');
     if (found) { this.reused = true; return found; }
     this.related(draft);
-    const row: PlanningDecision = { ...this.base('ADR'), ...draft, source, status };
+    const normalized: DecisionDraft = {
+      ...draft,
+      ...(draft.branch !== undefined || draft.track !== undefined ? { track: this.inferDecisionTrack(draft) } : {}),
+    };
+    const row: PlanningDecision = { ...this.base('ADR'), ...normalized, source, status };
     this.changes.decisions.push(row);
-    this.event('decision', row.id, status, attribution);
+    this.event('decision', row.id, eventKind ?? status, attribution);
     return row;
+  }
+
+  private captureDecision(draft: DecisionDraft, source: PlanningSource) {
+    const normalized: DecisionDraft = {
+      ...draft,
+      category: draft.category ?? 'product',
+      track: this.inferDecisionTrack(draft),
+      captureOrigin: draft.captureOrigin ?? 'live',
+      ...(draft.agent === undefined && this.actor.kind === 'agent' ? { agent: this.actor.label } : {}),
+      ...(draft.owner === undefined && this.actor.kind === 'human' ? { owner: this.actor.label } : {}),
+    };
+    return this.newDecision(normalized, source, { note: normalized.captureOrigin === 'curated' ? '从历史记录整理归集' : '开发中自然沉淀决策' }, 'accepted', normalized.captureOrigin === 'curated' ? 'curated' : 'captured');
+  }
+
+  private allMilestones(): PlanningMilestone[] {
+    const map = new Map<string, PlanningMilestone>(this.state.milestones ?? []);
+    for (const row of this.changes.milestones ?? []) map.set(row.id, row);
+    return [...map.values()];
+  }
+
+  private getMilestone(milestoneId: string): PlanningMilestone | undefined {
+    const changed = this.changes.milestones?.find(row => row.id === milestoneId);
+    return changed ?? this.state.milestones?.get(milestoneId);
+  }
+
+  private newMilestone(draft: PlanningMilestoneDraft, source: PlanningSource) {
+    const found = this.allMilestones().find(row => sourceMatches(row.source, source));
+    if (found) { this.reused = true; return found; }
+    const branchIds = [...new Set(draft.branchIds ?? [])];
+    const status = draft.status ?? (branchIds.length > 0 ? 'active' : 'planned');
+    const row: PlanningMilestone = {
+      ...this.base('MS'),
+      ...draft,
+      branchIds,
+      status,
+      source,
+      captureOrigin: draft.captureOrigin ?? 'live',
+      ...(draft.owners?.length ? { owners: draft.owners } : { owners: [{ name: this.actor.label, role: this.actor.kind === 'agent' ? '智能体录入' : '负责人' }] }),
+    };
+    (this.changes.milestones ??= []).push(row);
+    this.event('milestone', row.id, row.captureOrigin === 'curated' ? 'curated' : 'created', { note: row.title });
+    return row;
+  }
+
+  private updateMilestone(command: Extract<PlanningCommand, { type: 'milestone.update' }>) {
+    const original = atVersion(this.getMilestone(command.milestoneId), command.expectedVersion);
+    if (original.status === 'reached') closed('已达成的里程碑仅保留历史档案');
+    const branchIds = command.branchIds !== undefined ? [...new Set(command.branchIds)] : original.branchIds;
+    const status = branchIds.length > 0 ? 'active' as const : 'planned' as const;
+    const row: PlanningMilestone = {
+      ...original,
+      ...this.next(original),
+      ...(command.title !== undefined ? { title: command.title } : {}),
+      ...(command.goalSummary !== undefined ? { goalSummary: command.goalSummary } : {}),
+      ...(command.targetDate !== undefined ? { targetDate: command.targetDate ?? undefined } : {}),
+      ...(command.owners !== undefined ? { owners: command.owners } : {}),
+      branchIds,
+      status,
+    };
+    (this.changes.milestones ??= []).push(row);
+    this.event('milestone', row.id, 'updated', { note: row.title, relatedMilestoneId: row.id });
+    return row;
+  }
+
+  private reachMilestone(command: Extract<PlanningCommand, { type: 'milestone.reach' }>) {
+    const original = atVersion(this.getMilestone(command.milestoneId), command.expectedVersion);
+    if (original.status === 'reached') closed('该里程碑已经达成');
+    const reachedAt = command.reachedAt ?? planningToday(new Date(this.at));
+    const mergedBranches = command.mergedBranches ?? original.mergedBranches ?? original.branchIds.map(slug => ({
+      id: slug,
+      title: slug,
+      slug,
+      owner: original.owners?.[0]?.name || this.actor.label,
+    }));
+    const row: PlanningMilestone = {
+      ...original,
+      ...this.next(original),
+      status: 'reached',
+      reachedAt,
+      mergedBranches,
+    };
+    (this.changes.milestones ??= []).push(row);
+    this.event('milestone', row.id, 'reached', { note: command.note || `里程碑「${row.title}」达成`, relatedMilestoneId: row.id });
+    return row;
+  }
+
+  private curateBatch(command: Extract<PlanningCommand, { type: 'decision.curate-batch' }>): PlanningCurateBatchResult {
+    const milestoneResults: PlanningCurateBatchResult['milestones'] = [];
+    const decisionResults: PlanningCurateBatchResult['decisions'] = [];
+    let primaryMilestoneId: string | undefined;
+
+    for (const item of command.milestones ?? []) {
+      const { source, ...draft } = item;
+      this.reused = false;
+      const ms = this.newMilestone({ ...draft, captureOrigin: 'curated' }, source);
+      if (!primaryMilestoneId) primaryMilestoneId = ms.id;
+      milestoneResults.push({ id: ms.id, status: this.reused ? 'existing' : 'created', sourceRef: source.ref });
+    }
+    for (const item of command.decisions ?? []) {
+      const { source, ...draft } = item;
+      this.reused = false;
+      const dec = this.captureDecision({
+        ...draft,
+        captureOrigin: 'curated',
+        ...(draft.milestoneId === undefined && primaryMilestoneId ? { milestoneId: primaryMilestoneId } : {}),
+      }, source);
+      decisionResults.push({ id: dec.id, status: this.reused ? 'existing' : 'created', sourceRef: source.ref });
+    }
+    this.reused = [...milestoneResults, ...decisionResults].every(row => row.status === 'existing');
+    return {
+      projectId: this.projectId,
+      ...(command.sourceDesignId ? { sourceDesignId: command.sourceDesignId } : {}),
+      milestones: milestoneResults,
+      decisions: decisionResults,
+    };
   }
 
   private newPlan(draft: PlanDraft, source: PlanningSource, attribution?: EventDetail, initialSteps: PlanningStepDraft[] = []) {
@@ -606,11 +740,29 @@ export class PlanningMutation {
       if (command.pullRequest === null) delete row.pullRequest;
       else if (command.pullRequest !== undefined) row.pullRequest = command.pullRequest;
       if (command.structure) {
-        const { decisionKind, options, chosenOption, consequences, aliases, appliesTo, provenance } = command.structure;
+        const {
+          decisionKind, options, chosenOption, consequences, aliases, appliesTo, provenance,
+          category, track, branch, branchTitle, mergedFromBranch, mergedAt, milestoneId,
+          agent, humanQuote, tradeoff, rejectedOption, revisitWhen, engScope, captureOrigin,
+        } = command.structure;
         Object.assign(row, { decisionKind, options, chosenOption, consequences,
           ...(aliases === undefined ? {} : { aliases }),
           ...(appliesTo === undefined ? {} : { appliesTo }),
           ...(provenance === undefined ? {} : { provenance }),
+          ...(category === undefined ? {} : { category }),
+          ...(track === undefined ? {} : { track }),
+          ...(branch === undefined ? {} : { branch }),
+          ...(branchTitle === undefined ? {} : { branchTitle }),
+          ...(mergedFromBranch === undefined ? {} : { mergedFromBranch }),
+          ...(mergedAt === undefined ? {} : { mergedAt }),
+          ...(milestoneId === undefined ? {} : { milestoneId }),
+          ...(agent === undefined ? {} : { agent }),
+          ...(humanQuote === undefined ? {} : { humanQuote }),
+          ...(tradeoff === undefined ? {} : { tradeoff }),
+          ...(rejectedOption === undefined ? {} : { rejectedOption }),
+          ...(revisitWhen === undefined ? {} : { revisitWhen }),
+          ...(engScope === undefined ? {} : { engScope }),
+          ...(captureOrigin === undefined ? {} : { captureOrigin }),
         });
       }
     }
@@ -741,7 +893,18 @@ export class PlanningMutation {
         const { source, type: _, requestId: _request, ...draft } = command;
         return this.newDecision(draft, source);
       }
+      case 'decision.capture': {
+        const { source, type: _, requestId: _request, ...draft } = command;
+        return this.captureDecision(draft, source);
+      }
       case 'decision.change': return this.changeDecision(command);
+      case 'milestone.create': {
+        const { source, type: _, requestId: _request, ...draft } = command;
+        return this.newMilestone(draft, source);
+      }
+      case 'milestone.update': return this.updateMilestone(command);
+      case 'milestone.reach': return this.reachMilestone(command);
+      case 'decision.curate-batch': return this.curateBatch(command);
       case 'plan.create': {
         const { source, initialSteps, type: _, requestId: _request, ...draft } = command;
         return this.newPlan(draft, source, undefined, initialSteps);

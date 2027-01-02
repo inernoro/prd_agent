@@ -1,6 +1,7 @@
 export const planningPermissions = ['read', 'propose', 'write', 'approve'] as const;
 export const PLANNING_MCP_TOOLS = ['cds_planning_read', 'cds_planning_propose', 'cds_planning_record_debt',
-  'cds_planning_request_confirmation', 'cds_planning_wait_confirmation'] as const;
+  'cds_planning_request_confirmation', 'cds_planning_wait_confirmation',
+  'cds_planning_capture_decision', 'cds_planning_milestone'] as const;
 export type PlanningPermission = typeof planningPermissions[number];
 export type PlanningActor = { kind: 'human' | 'agent'; id: string; label: string; permissions: readonly PlanningPermission[];
   projectCollaborator?: true };
@@ -117,6 +118,12 @@ export type PlanningPullRequest = {
 };
 export const decisionSubjectKinds = ['feature', 'config', 'preview', 'module'] as const;
 export const decisionProvenanceLevels = ['original', 'backfilled', 'inferred'] as const;
+export const decisionCategories = ['product', 'tech', 'visual'] as const;
+export type DecisionCategory = typeof decisionCategories[number];
+export const decisionTracks = ['main', 'branch'] as const;
+export type DecisionTrack = typeof decisionTracks[number];
+export const decisionCaptureOrigins = ['live', 'curated'] as const;
+export type DecisionCaptureOrigin = typeof decisionCaptureOrigins[number];
 export type DecisionSubject = { kind: typeof decisionSubjectKinds[number]; ref: string };
 export type DecisionProvenance = {
   level: typeof decisionProvenanceLevels[number];
@@ -128,6 +135,20 @@ export type DecisionProvenance = {
 
 export type DecisionStructure = {
   decisionKind?: 'forward' | 'debt';
+  category?: DecisionCategory;
+  track?: DecisionTrack;
+  branch?: string;
+  branchTitle?: string;
+  mergedFromBranch?: string;
+  mergedAt?: string;
+  milestoneId?: string;
+  agent?: string;
+  humanQuote?: string;
+  tradeoff?: string;
+  rejectedOption?: string;
+  revisitWhen?: string;
+  engScope?: string;
+  captureOrigin?: DecisionCaptureOrigin;
   options?: { title: string; benefits?: string; drawbacks?: string }[];
   chosenOption?: string;
   consequences?: string;
@@ -141,7 +162,40 @@ export type DecisionDraft = DecisionStructure & {
 };
 export type PlanDraft = { title: string; summary?: string; decisionId?: string; owner?: string; startAt?: string; dueAt?: string };
 
+export const milestoneStatuses = ['planned', 'active', 'reached'] as const;
+export type PlanningMilestoneStatus = typeof milestoneStatuses[number];
+export type PlanningMilestoneOwner = { name: string; initials?: string; role?: string };
+export type PlanningMergedBranch = { id: string; title: string; slug: string; owner?: string; agent?: string; decCount?: number };
+export type PlanningMilestoneDraft = {
+  title: string;
+  goalSummary: string;
+  targetDate?: string;
+  status?: PlanningMilestoneStatus;
+  reachedAt?: string;
+  branchIds?: string[];
+  mergedBranches?: PlanningMergedBranch[];
+  decisionIds?: string[];
+  owners?: PlanningMilestoneOwner[];
+  captureOrigin?: DecisionCaptureOrigin;
+};
+export type PlanningProjectBranch = {
+  id: string;
+  branch: string;
+  label: string;
+  status: string;
+  isDefault?: boolean;
+  previewUrl?: string;
+  owner?: string;
+  agent?: string;
+  updatedAt?: string;
+};
+
 type RecordBase = { id: string; projectId: string; version: number; createdAt: string; updatedAt: string };
+export type PlanningMilestone = RecordBase & Omit<PlanningMilestoneDraft, 'status' | 'branchIds'> & {
+  source: PlanningSource;
+  status: PlanningMilestoneStatus;
+  branchIds: string[];
+};
 export type PlanningDebt = RecordBase & Omit<DebtDraft, 'criteria'> & {
   source: PlanningSource;
   status: DebtStatus;
@@ -172,9 +226,21 @@ export type PlanningDecision = RecordBase & DecisionDraft & {
   pullRequests?: PlanningPullRequest[];
 };
 export type PlanningDecisionSearch = { projectId: string; total: number; items: PlanningDecision[] };
-export type DecisionRecap = Pick<PlanningDecision, 'id' | 'title' | 'summary' | 'chosenOption' | 'rationale' | 'status' | 'aliases' | 'appliesTo'>
-  & { day: string; dateSource: 'decision' | 'acceptance' | 'entry' };
-export type PlanningDecisionHistory = { projectId: string; decisions: DecisionRecap[] };
+export type DecisionRecap = Pick<PlanningDecision,
+  'id' | 'title' | 'summary' | 'chosenOption' | 'rationale' | 'status' | 'aliases' | 'appliesTo'
+  | 'category' | 'track' | 'branch' | 'branchTitle' | 'mergedFromBranch' | 'mergedAt' | 'milestoneId'
+  | 'owner' | 'agent' | 'humanQuote' | 'tradeoff' | 'rejectedOption' | 'revisitWhen' | 'engScope'
+  | 'captureOrigin' | 'consequences' | 'options' | 'provenance' | 'links' | 'pullRequest' | 'pullRequests'
+> & { day: string; dateSource: 'decision' | 'acceptance' | 'entry'; source?: PlanningSource; createdAt?: string };
+export type PlanningDecisionHistory = {
+  projectId: string;
+  today?: string;
+  permissions?: PlanningPermission[];
+  decisions: DecisionRecap[];
+  milestones?: PlanningMilestone[];
+  projectBranches?: PlanningProjectBranch[];
+  designs?: PlanningDesignLink[];
+};
 
 export type DecisionConfirmationStatus = {
   projectId: string; proposalId: string; expectedVersion: number; requestId: string; expiresAt: string;
@@ -225,11 +291,12 @@ export type PlanningEventKind =
   | 'created' | 'imported' | 'updated' | 'deferred' | 'started' | 'progress' | 'repaid' | 'reopened'
   | 'dropped' | 'extinct' | 'merged' | 'merged_into' | 'hit' | 'branch_moved'
   | 'verified' | 'anchor_bound' | 'anchor_kept' | 'extinct_pending' | 'not_duplicate' | 'dup_flagged' | 'planned'
-  | 'proposed' | 'accepted' | 'rejected' | 'withdrawn' | 'amended' | 'reviewed' | 'superseded' | 'deprecated' | 'step_added' | 'step_changed';
+  | 'proposed' | 'accepted' | 'rejected' | 'withdrawn' | 'amended' | 'reviewed' | 'superseded' | 'deprecated'
+  | 'step_added' | 'step_changed' | 'reached' | 'captured' | 'curated';
 export type PlanningEvent = {
   id: string;
   projectId: string;
-  entity: PlanningRecordKind | 'proposal';
+  entity: PlanningRecordKind | 'proposal' | 'milestone';
   entityId: string;
   type: PlanningEventKind;
   at: string;
@@ -248,6 +315,7 @@ export type PlanningEvent = {
   proposal?: { id: string; source: PlanningProposalSource; skill?: string };
   relatedDebtId?: string;
   relatedPlanId?: string;
+  relatedMilestoneId?: string;
   previousPlan?: { version: number; title: string; summary?: string; stepOrder: string[] };
   stepChange?: { stepId: string; from?: PlanningStep['status']; to: PlanningStep['status'] };
   fromStatus?: DebtStatus;
@@ -270,6 +338,8 @@ export type PlanningBoard = PlanningCapabilities & {
   today: string;
   proposals: PlanningProposal[];
   decisions: PlanningDecision[];
+  milestones?: PlanningMilestone[];
+  projectBranches?: PlanningProjectBranch[];
   plans: PlanningPlan[];
   events: PlanningEvent[];
   pendingReviewCount: number;
@@ -406,13 +476,21 @@ export type PlanningCheckup = {
 };
 export type PlanningCheckupRead = { id: string } | { all: true };
 export type PlanningCheckupReadResult = { projectId: string; changed: number; unread: number };
-export type PlanningCommitResult = PlanningDebt | PlanningDecision | PlanningPlan | PlanningProposal | PlanningSweepResult
+export type PlanningCurateBatchResult = {
+  projectId: string;
+  sourceDesignId?: string;
+  milestones: { id: string; status: 'created' | 'existing'; sourceRef: string }[];
+  decisions: { id: string; status: 'created' | 'existing'; sourceRef: string }[];
+};
+export type PlanningCommitResult = PlanningDebt | PlanningDecision | PlanningMilestone | PlanningPlan | PlanningProposal | PlanningSweepResult
+  | PlanningCurateBatchResult
   | { projectId: string; batchId?: string; items: { id: string; status: 'created' | 'existing'; sourceRef: string }[] };
 export type PlanningReceipt = { projectId: string; result: PlanningCommitResult; reused: boolean };
 
 type VersionedDebt = { debtId: string; expectedVersion: number };
 type VersionedDecision = { decisionId: string; expectedVersion: number };
 type VersionedPlan = { planId: string; expectedVersion: number };
+type VersionedMilestone = { milestoneId: string; expectedVersion: number };
 type PlanningCommandFields =
   | ({ type: 'proposal.submit'; source: PlanningProposalSource } & ProposalDraft & ProposalMetadata)
   | { type: 'proposal.accept'; proposalId: string; as?: 'hit' | 'new'; debtId?: string }
@@ -439,8 +517,13 @@ type PlanningCommandFields =
   | ({ type: 'debt.anchor-confirm'; note?: string } & VersionedDebt)
   | { type: 'debt.sweep'; branch?: string }
   | ({ type: 'decision.create'; source: PlanningSource } & DecisionDraft)
+  | ({ type: 'decision.capture'; source: PlanningSource } & DecisionDraft)
   | ({ type: 'decision.change'; change: 'accepted' | 'amended' | 'reviewed' | 'superseded' | 'deprecated'; reason: string;
       successorId?: string; transfer?: boolean; links?: PlanningDecisionLink[]; pullRequest?: PlanningPullRequestReference | null; structure?: DecisionStructure } & VersionedDecision)
+  | ({ type: 'milestone.create'; source: PlanningSource } & PlanningMilestoneDraft)
+  | ({ type: 'milestone.update'; title?: string; goalSummary?: string; targetDate?: string | null; branchIds?: string[]; owners?: PlanningMilestoneOwner[] } & VersionedMilestone)
+  | ({ type: 'milestone.reach'; note?: string; reachedAt?: string; mergedBranches?: PlanningMergedBranch[] } & VersionedMilestone)
+  | { type: 'decision.curate-batch'; sourceDesignId?: string; milestones?: ({ source: PlanningSource } & PlanningMilestoneDraft)[]; decisions?: ({ source: PlanningSource } & DecisionDraft)[] }
   | ({ type: 'plan.create'; source: PlanningSource; initialSteps?: PlanningStepDraft[] } & PlanDraft)
   | ({ type: 'plan.revise'; title?: string; summary?: string; stepOrder?: string[]; note: string } & VersionedPlan)
   | ({ type: 'plan.add-step' } & PlanningStepDraft & VersionedPlan)

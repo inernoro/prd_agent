@@ -715,3 +715,66 @@
   }
   .cds-topbar:has(.dw-mobile-draft) .dw-crumb-desktop select { top: 50%; transform: translateY(-50%); height: 44px; }
 }
+
+/* =========================================================
+ * 与工程规划「决策时间线」统一视觉与表达风格（BRD-434C16 一致性对齐）
+ * ========================================================= */
+.rt .rt-scroll[data-view="key"] article[data-key-card="1"] {
+  margin-block: 10px;
+  padding: 18px 20px 18px var(--pad);
+  border-radius: 0.78rem;
+  background: var(--paper);
+  box-shadow:
+    inset 0 1px 0 hsl(0 0% 100% / 0.65),
+    0 1px 2px hsl(var(--foreground) / 0.04),
+    0 6px 18px -12px hsl(var(--foreground) / 0.11);
+}
+[data-theme='dark'] .rt .rt-scroll[data-view="key"] article[data-key-card="1"] {
+  box-shadow:
+    inset 0 1px 0 hsl(0 0% 100% / 0.08),
+    0 2px 8px rgb(0 0 0 / 0.36);
+}
+.rt .rt-scroll[data-view="key"] article[data-key-card="1"]::after {
+  display: none;
+}
+.rt .rt-scroll[data-view="key"] article[data-key-card="1"] > i {
+  border-color: hsl(var(--primary) / 0.45);
+  color: hsl(var(--primary));
+}
+.rt .rt-eng-tags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+.rt .rt-eng-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--soft);
+  font-family: 'JetBrains Mono Variable', ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.rt .rt-decision {
+  background: var(--paper);
+  box-shadow:
+    inset 3px 0 0 hsl(var(--primary) / 0.65),
+    0 1px 3px hsl(var(--foreground) / 0.05);
+}
+[data-theme='dark'] .rt .rt-decision {
+  box-shadow:
+    inset 3px 0 0 hsl(var(--primary) / 0.72),
+    0 2px 8px rgb(0 0 0 / 0.36);
+}
+@media (max-width: 735px) {
+  .rt .rt-scroll[data-view="key"] article[data-key-card="1"] {
+    margin-block: 8px;
+    padding: 14px 14px 14px var(--pad);
+    border-radius: 0.68rem;
+  }
+}
