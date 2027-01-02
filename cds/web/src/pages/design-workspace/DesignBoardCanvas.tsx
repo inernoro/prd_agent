@@ -5718,6 +5718,27 @@ export function DesignBoardCanvas({
       setPresentSheetMenuOpen(false);
       if (targetSheetId === currentPresentSheet.id) return;
       if (effectivePresentScope === 'all') {
+        if (curtainPairItem) {
+          const firstPairInTarget = presentComparePairs.find(item => item.sheet.id === targetSheetId);
+          if (firstPairInTarget) {
+            selectCurtainPair(firstPairInTarget);
+            const afterKey = `${firstPairInTarget.sheet.id}::${firstPairInTarget.pair.after.id}`;
+            const afterSlide = presentPlaylist.find(item => item.key === afterKey);
+            if (afterSlide) jumpToPresentItem(afterSlide);
+            return;
+          }
+          const firstInTarget = presentPlaylist.find(item => item.sheet.id === targetSheetId);
+          if (firstInTarget) {
+            setPresentViewMode('slides');
+            jumpToPresentItem(firstInTarget);
+            onTogglePresent(true, firstInTarget.frame.code, firstInTarget.sheet.id, {
+              scope: effectivePresentScope,
+              fromOverview: presentReturnToOverview,
+              view: 'slides',
+            });
+            return;
+          }
+        }
         const firstInTarget = presentPlaylist.find(item => item.sheet.id === targetSheetId);
         if (firstInTarget) {
           jumpToPresentItem(firstInTarget);
