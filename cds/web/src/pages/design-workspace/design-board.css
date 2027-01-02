@@ -6907,6 +6907,16 @@ button.db-folder-chip:hover {
   padding: 0 0.375rem;
 }
 
+.db-present-zoom-reset-btn {
+  background: color-mix(in srgb, #e05d26 14%, var(--db-card-alt));
+  color: #b84a1c;
+}
+
+[data-theme='dark'] .db-present-zoom-reset-btn {
+  background: color-mix(in srgb, #e05d26 24%, var(--db-card-alt));
+  color: #fdba8c;
+}
+
 @media (max-width: 1199px) {
   .db-present-header--desktop {
     grid-template-columns: auto minmax(0, 1fr) auto;

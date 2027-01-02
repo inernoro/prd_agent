@@ -6073,18 +6073,6 @@ export function DesignBoardCanvas({
             </div>
 
             <div className="db-present-zone db-present-zone--actions">
-              {Math.abs(presentZoom - 1) > 0.005 && (
-                <button
-                  type="button"
-                  className="db-u-btn db-u-btn--soft db-present-zoom-reset-btn"
-                  data-testid="present-zoom-reset-btn"
-                  onClick={() => setPresentZoom(1)}
-                  title="点击复位为默认演示比例"
-                >
-                  {`${Math.round(effectivePresentScale * 100)}% 复位`}
-                </button>
-              )}
-
               {!embedMode && presentIsWinner && (
                 activeBoard.promotedDesignKey && onOpenBrief ? (
                   <button
@@ -6170,23 +6158,36 @@ export function DesignBoardCanvas({
                 </div>
               )}
 
-              <button
-                type="button"
-                className="db-u-btn db-present-fit-btn"
-                data-testid="present-fit-toggle-btn"
-                aria-pressed={presentFit === 'fit'}
-                onClick={() => {
-                  setPresentZoom(1);
-                  setPresentFit(mode => (mode === 'fit' ? 'actual' : 'fit'));
-                }}
-                title={
-                  presentFit === 'fit'
-                    ? `当前适应舞台 ${Math.round(presentScale * 100)}%，点击切至 100% 原始像素`
-                    : '当前 100% 原始像素，点击恢复适应舞台'
-                }
-              >
-                {presentFit === 'fit' ? `${Math.round(presentScale * 100)}%` : '100%'}
-              </button>
+              {Math.abs(presentZoom - 1) > 0.005 ? (
+                <button
+                  type="button"
+                  className="db-u-btn db-u-btn--soft db-present-fit-btn db-present-zoom-reset-btn"
+                  data-testid="present-zoom-reset-btn"
+                  aria-label={`当前缩放 ${Math.round(effectivePresentScale * 100)}%，点击复位为默认演示比例`}
+                  onClick={() => setPresentZoom(1)}
+                  title={`当前手动缩放 ${Math.round(effectivePresentScale * 100)}%，点击一键复位为默认演示比例`}
+                >
+                  {`${Math.round(effectivePresentScale * 100)}%`}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="db-u-btn db-present-fit-btn"
+                  data-testid="present-fit-toggle-btn"
+                  aria-pressed={presentFit === 'fit'}
+                  onClick={() => {
+                    setPresentZoom(1);
+                    setPresentFit(mode => (mode === 'fit' ? 'actual' : 'fit'));
+                  }}
+                  title={
+                    presentFit === 'fit'
+                      ? `当前适应舞台 ${Math.round(presentScale * 100)}%，点击切至 100% 原始像素`
+                      : '当前 100% 原始像素，点击恢复适应舞台'
+                  }
+                >
+                  {presentFit === 'fit' ? `${Math.round(presentScale * 100)}%` : '100%'}
+                </button>
+              )}
 
               <button
                 type="button"
