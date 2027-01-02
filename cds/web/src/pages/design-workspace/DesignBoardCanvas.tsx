@@ -6202,8 +6202,9 @@ export function DesignBoardCanvas({
 
               <button
                 type="button"
-                className="db-u-btn db-u-btn--primary"
+                className="db-u-btn db-u-btn--primary db-present-exit-btn"
                 data-testid="present-exit-btn"
+                aria-label="退出演示"
                 title="退出演示 (Esc)"
                 onClick={handleExitPresent}
               >

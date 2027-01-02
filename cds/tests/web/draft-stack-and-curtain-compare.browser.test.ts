@@ -461,6 +461,13 @@ describe('真实 Chromium E2E：方案 A+ 叠纸草稿卡、真实封面与新�
       expect(leadBox960!.x + leadBox960!.width).toBeLessThanOrEqual(centerBox960!.x + 1);
       expect(centerBox960!.x + centerBox960!.width).toBeLessThanOrEqual(actionsBox960!.x + 1);
       expect(actionsBox960!.x + actionsBox960!.width).toBeLessThanOrEqual(960 + 1);
+      // 768x720 临界窄桌面仍保留缩放切换按钮可用且三区零重叠
+      await page.setViewportSize({ width: 768, height: 720 });
+      expect(await page.getByTestId('present-fit-toggle-btn').isVisible()).toBe(true);
+      const centerBox768 = await page.locator('.db-present-zone--center').boundingBox();
+      const actionsBox768 = await page.locator('.db-present-zone--actions').boundingBox();
+      expect(centerBox768!.x + centerBox768!.width).toBeLessThanOrEqual(actionsBox768!.x + 1);
+      expect(actionsBox768!.x + actionsBox768!.width).toBeLessThanOrEqual(768 + 1);
       await page.evaluate(() => {
         document.documentElement.style.fontSize = '';
       });

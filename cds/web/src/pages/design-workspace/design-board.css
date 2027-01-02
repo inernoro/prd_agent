@@ -6993,6 +6993,19 @@ button.db-folder-chip:hover {
 
 @media (max-width: 899px) {
   .db-present-fit-btn {
+    min-width: 2.375rem;
+    padding: 0 0.25rem;
+    font-size: 0.75rem;
+  }
+
+  .db-present-exit-btn {
+    width: 2.25rem;
+    min-width: 2.25rem;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .db-present-exit-btn > span {
     display: none;
   }
 
