@@ -276,6 +276,7 @@ describe('真实 Chromium E2E：方案 A+ 叠纸草稿卡、真实封面与新�
 
       // 对照草稿：2 层叠纸 + 真实 PNG 封面加载成功 + 卷帘对比胶囊 + 右下角屏数胶囊
       const contrastThumb = page.getByTestId('board-stack-thumb-BRD-CNT001');
+      await contrastThumb.locator('.db-paper-layer--back1').waitFor({ state: 'attached' });
       expect(await contrastThumb.locator('.db-paper-layer--back1').count()).toBe(1);
       expect(await contrastThumb.locator('.db-paper-layer--back2').count()).toBe(1);
       await page.waitForFunction(() => {
@@ -313,6 +314,46 @@ describe('真实 Chromium E2E：方案 A+ 叠纸草稿卡、真实封面与新�
       await page.getByTestId('board-curtain-stage').waitFor({ state: 'visible' });
       expect(await page.getByTestId('present-mode-curtain').getAttribute('aria-pressed')).toBe('true');
       expect(await page.getByTestId('curtain-pct-readout').textContent()).toContain('旧 50% / 新 50%');
+
+      // 校验「全旧/对半/全新」已归位于外置方向条（不塞在演示顶栏里造成切换抖动）
+      expect(await page.getByTestId('present-desktop-topbar').locator('[data-testid="curtain-preset-group"]').count()).toBe(0);
+      expect(await page.getByTestId('curtain-orient-bar').locator('[data-testid="curtain-preset-group"]').count()).toBe(1);
+
+      // 测量顶栏各核心按钮横坐标：在「卷帘对比 <-> 逐屏放映」及「适应舞台 <-> 100%」切换下严禁横向跳位（<= 0.5px）
+      const measureTopbarX = async () => {
+        const ids = [
+          'present-mode-slides',
+          'present-mode-curtain',
+          'present-frame-counter',
+          'present-vote-btn',
+          'present-comment-btn',
+          'present-winner-btn',
+          'present-fit-toggle-btn',
+          'present-copy-link-btn',
+        ];
+        const out: Record<string, number> = {};
+        for (const id of ids) {
+          const box = await page.getByTestId(id).boundingBox();
+          expect(box).not.toBeNull();
+          out[id] = box!.x;
+        }
+        return out;
+      };
+      const curtainTopbarX = await measureTopbarX();
+      await page.getByTestId('present-mode-slides').click();
+      expect(await page.getByTestId('board-curtain-stage').count()).toBe(0);
+      const slidesTopbarX = await measureTopbarX();
+      for (const [id, xBefore] of Object.entries(curtainTopbarX)) {
+        expect(Math.abs(slidesTopbarX[id]! - xBefore), `按钮 ${id} 切换模式后发生横向位移`).toBeLessThanOrEqual(0.5);
+      }
+      await page.getByTestId('present-fit-toggle-btn').click();
+      const zoomedTopbarX = await measureTopbarX();
+      for (const [id, xBefore] of Object.entries(curtainTopbarX)) {
+        expect(Math.abs(zoomedTopbarX[id]! - xBefore), `按钮 ${id} 切换缩放后发生横向位移`).toBeLessThanOrEqual(0.5);
+      }
+      await page.getByTestId('present-fit-toggle-btn').click();
+      await page.getByTestId('present-mode-curtain').click();
+      await page.getByTestId('board-curtain-stage').waitFor({ state: 'visible' });
 
       // 校验方向标识条严格在视口正上方，零遮挡
       const orientBox = await page.getByTestId('curtain-orient-bar').boundingBox();

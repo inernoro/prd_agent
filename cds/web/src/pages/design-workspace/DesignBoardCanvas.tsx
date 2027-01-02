@@ -5973,46 +5973,6 @@ export function DesignBoardCanvas({
                 </div>
               )}
 
-              {curtainPairItem && (
-                <div
-                  className="db-curtain-preset-group"
-                  data-testid="curtain-preset-group"
-                  role="group"
-                  aria-label="卷帘快捷位置"
-                >
-                  <button
-                    type="button"
-                    className="db-curtain-preset-btn"
-                    data-testid="curtain-preset-before"
-                    aria-pressed={Math.round(curtainPct) >= 99}
-                    onClick={() => setCurtainPct(100)}
-                    title="显示 100% 旧版 Before（End）"
-                  >
-                    全旧
-                  </button>
-                  <button
-                    type="button"
-                    className="db-curtain-preset-btn"
-                    data-testid="curtain-preset-half"
-                    aria-pressed={Math.abs(curtainPct - 50) <= 1}
-                    onClick={() => setCurtainPct(50)}
-                    title="复位 50% 对半对比"
-                  >
-                    对半
-                  </button>
-                  <button
-                    type="button"
-                    className="db-curtain-preset-btn"
-                    data-testid="curtain-preset-after"
-                    aria-pressed={Math.round(curtainPct) <= 1}
-                    onClick={() => setCurtainPct(0)}
-                    title="显示 100% 新版 After（Home）"
-                  >
-                    全新
-                  </button>
-                </div>
-              )}
-
               {presentSheets.length > 1 && (
                 <>
                   <div className="db-present-scope-switch" role="group" aria-label="演示范围">
@@ -6110,15 +6070,54 @@ export function DesignBoardCanvas({
                   ? `${curtainPairIdx + 1} / ${presentComparePairs.length} 组`
                   : `${currentIndex + 1} / ${frameTotal}`}
               </code>
-              {presentIsWinner && <span className="db-winner-pill">已拍板</span>}
             </div>
 
             <div className="db-present-zone db-present-zone--actions">
+              {Math.abs(presentZoom - 1) > 0.005 && (
+                <button
+                  type="button"
+                  className="db-u-btn db-u-btn--soft db-present-zoom-reset-btn"
+                  data-testid="present-zoom-reset-btn"
+                  onClick={() => setPresentZoom(1)}
+                  title="点击复位为默认演示比例"
+                >
+                  {`${Math.round(effectivePresentScale * 100)}% 复位`}
+                </button>
+              )}
+
+              {!embedMode && presentIsWinner && (
+                activeBoard.promotedDesignKey && onOpenBrief ? (
+                  <button
+                    type="button"
+                    className="db-u-btn db-u-btn--soft"
+                    data-testid="present-open-brief-btn"
+                    onClick={() => onOpenBrief(activeBoard.promotedDesignKey!)}
+                  >
+                    看需求
+                  </button>
+                ) : canWrite && allowPromoteToDesign ? (
+                  <button
+                    type="button"
+                    className="db-u-btn db-u-btn--soft"
+                    data-testid="present-promote-btn"
+                    onClick={() =>
+                      void executeFrameDecision(currentPresentFrame, {
+                        action: 'promote-requirement',
+                        sheetId: currentPresentSheet.id,
+                      })
+                    }
+                    title="以该胜出画面一键转为正式待出稿需求"
+                  >
+                    转需求
+                  </button>
+                ) : null
+              )}
+
               {!embedMode && (
                 <div className="db-present-decision-group" role="group" aria-label="演示选型与拍板">
                   <button
                     type="button"
-                    className={`db-u-btn db-u-btn--soft${presentVoteCount === 0 ? ' db-u-btn--icon' : ''}`}
+                    className="db-u-btn db-u-btn--soft db-present-metric-btn"
                     data-testid="present-vote-btn"
                     aria-label={`赞同${presentVoteCount > 0 ? ` ${presentVoteCount}` : ''}`}
                     aria-pressed={presentVotedByMe}
@@ -6135,7 +6134,7 @@ export function DesignBoardCanvas({
                   </button>
                   <button
                     type="button"
-                    className={`db-u-btn db-u-btn--soft${presentCommentCount === 0 ? ' db-u-btn--icon' : ''}`}
+                    className="db-u-btn db-u-btn--soft db-present-metric-btn"
                     data-testid="present-comment-btn"
                     aria-label={`简评${presentCommentCount > 0 ? ` ${presentCommentCount}` : ''}`}
                     onClick={() => {
@@ -6151,7 +6150,7 @@ export function DesignBoardCanvas({
                   {canWrite && (
                     <button
                       type="button"
-                      className={`db-u-btn ${presentIsWinner ? 'db-dock-btn--winner' : 'db-u-btn--soft'}`}
+                      className={`db-u-btn db-present-winner-btn ${presentIsWinner ? 'db-dock-btn--winner' : 'db-u-btn--soft'}`}
                       data-testid="present-winner-btn"
                       aria-label={presentIsWinner ? '已拍板' : '拍板'}
                       aria-pressed={presentIsWinner}
@@ -6168,46 +6167,7 @@ export function DesignBoardCanvas({
                       <span>{presentIsWinner ? '已拍板' : '拍板'}</span>
                     </button>
                   )}
-                  {presentIsWinner && (
-                    activeBoard.promotedDesignKey && onOpenBrief ? (
-                      <button
-                        type="button"
-                        className="db-u-btn db-u-btn--soft"
-                        data-testid="present-open-brief-btn"
-                        onClick={() => onOpenBrief(activeBoard.promotedDesignKey!)}
-                      >
-                        看需求
-                      </button>
-                    ) : canWrite && allowPromoteToDesign ? (
-                      <button
-                        type="button"
-                        className="db-u-btn db-u-btn--soft"
-                        data-testid="present-promote-btn"
-                        onClick={() =>
-                          void executeFrameDecision(currentPresentFrame, {
-                            action: 'promote-requirement',
-                            sheetId: currentPresentSheet.id,
-                          })
-                        }
-                        title="以该胜出画面一键转为正式待出稿需求"
-                      >
-                        转需求
-                      </button>
-                    ) : null
-                  )}
                 </div>
-              )}
-
-              {Math.abs(presentZoom - 1) > 0.005 && (
-                <button
-                  type="button"
-                  className="db-u-btn db-u-btn--soft db-present-zoom-reset-btn"
-                  data-testid="present-zoom-reset-btn"
-                  onClick={() => setPresentZoom(1)}
-                  title="点击复位为默认演示比例"
-                >
-                  {`${Math.round(effectivePresentScale * 100)}% 复位`}
-                </button>
               )}
 
               <button
@@ -6401,47 +6361,111 @@ export function DesignBoardCanvas({
               </button>
 
               <div className="db-curtain-column" data-testid="board-curtain-stage">
-                <div
-                  className="db-curtain-orient-bar"
-                  data-testid="curtain-orient-bar"
-                  style={{
-                    width: `${Math.max(isMobile ? 276 : 360, scaledPresentW)}px`,
-                  }}
-                >
-                  <button
-                    type="button"
-                    className="db-curtain-orient-side db-curtain-orient-side--before"
-                    data-testid="curtain-orient-before"
-                    onClick={() => setCurtainPct(100)}
-                    title="点击拉到 100% 旧版 Before"
-                  >
-                    <span className="db-curtain-role-pill">旧版 Before</span>
-                    <span className="db-curtain-side-title">
-                      {cleanFrameDisplayTitle(
-                        curtainPairItem.pair.before.code,
-                        curtainPairItem.pair.before.title,
-                      )}
-                    </span>
-                  </button>
-                  <code className="db-curtain-pct-readout" data-testid="curtain-pct-readout">
-                    旧 {Math.round(curtainPct)}% / 新 {Math.round(100 - curtainPct)}%
-                  </code>
-                  <button
-                    type="button"
-                    className="db-curtain-orient-side db-curtain-orient-side--after"
-                    data-testid="curtain-orient-after"
-                    onClick={() => setCurtainPct(0)}
-                    title="点击拉到 100% 新版 After"
-                  >
-                    <span className="db-curtain-side-title">
-                      {cleanFrameDisplayTitle(
-                        curtainPairItem.pair.after.code,
-                        curtainPairItem.pair.after.title,
-                      )}
-                    </span>
-                    <span className="db-curtain-role-pill db-curtain-role-pill--after">新版 After</span>
-                  </button>
-                </div>
+                {(() => {
+                  const orientBarWidth = Math.max(isMobile ? 316 : 420, scaledPresentW);
+                  const compactOrient = isMobile || orientBarWidth < 640;
+                  const scaleMismatch =
+                    curtainPairItem.pair.before.width !== curtainPairItem.pair.after.width ||
+                    curtainPairItem.pair.before.height !== curtainPairItem.pair.after.height;
+                  const beforeTitleText = cleanFrameDisplayTitle(
+                    curtainPairItem.pair.before.code,
+                    curtainPairItem.pair.before.title,
+                  );
+                  const afterTitleText = cleanFrameDisplayTitle(
+                    curtainPairItem.pair.after.code,
+                    curtainPairItem.pair.after.title,
+                  );
+                  return (
+                    <div
+                      className="db-curtain-orient-bar"
+                      data-testid="curtain-orient-bar"
+                      data-compact={compactOrient ? 'true' : undefined}
+                      style={{
+                        width: `${orientBarWidth}px`,
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="db-curtain-orient-side db-curtain-orient-side--before"
+                        data-testid="curtain-orient-before"
+                        onClick={() => setCurtainPct(100)}
+                        title={`旧版 Before：${beforeTitleText}（点击拉到 100% 旧版）`}
+                      >
+                        <span className="db-curtain-role-pill">
+                          旧版<span className="db-curtain-role-en"> Before</span>
+                        </span>
+                        <span className="db-curtain-side-title">{beforeTitleText}</span>
+                      </button>
+
+                      <div className="db-curtain-orient-center">
+                        <div
+                          className="db-curtain-preset-group"
+                          data-testid="curtain-preset-group"
+                          role="group"
+                          aria-label="卷帘快捷位置"
+                        >
+                          <button
+                            type="button"
+                            className="db-curtain-preset-btn"
+                            data-testid="curtain-preset-before"
+                            aria-pressed={Math.round(curtainPct) >= 99}
+                            onClick={() => setCurtainPct(100)}
+                            title="显示 100% 旧版 Before（End）"
+                          >
+                            全旧
+                          </button>
+                          <button
+                            type="button"
+                            className="db-curtain-preset-btn"
+                            data-testid="curtain-preset-half"
+                            aria-pressed={Math.abs(curtainPct - 50) <= 1}
+                            onClick={() => setCurtainPct(50)}
+                            title="复位 50% 对半对比"
+                          >
+                            对半
+                          </button>
+                          <button
+                            type="button"
+                            className="db-curtain-preset-btn"
+                            data-testid="curtain-preset-after"
+                            aria-pressed={Math.round(curtainPct) <= 1}
+                            onClick={() => setCurtainPct(0)}
+                            title="显示 100% 新版 After（Home）"
+                          >
+                            全新
+                          </button>
+                        </div>
+
+                        <code className="db-curtain-pct-readout" data-testid="curtain-pct-readout">
+                          旧 {Math.round(curtainPct)}% / 新 {Math.round(100 - curtainPct)}%
+                        </code>
+
+                        {scaleMismatch && (
+                          <span
+                            className="db-curtain-scale-hint"
+                            data-testid="curtain-scale-mismatch-hint"
+                            title={`旧版 ${curtainPairItem.pair.before.width}×${curtainPairItem.pair.before.height} 与新版 ${curtainPairItem.pair.after.width}×${curtainPairItem.pair.after.height} 尺幅不一致，建议同尺度同视口提交以获得最佳卷帘对比体验`}
+                          >
+                            尺幅不同
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        className="db-curtain-orient-side db-curtain-orient-side--after"
+                        data-testid="curtain-orient-after"
+                        onClick={() => setCurtainPct(0)}
+                        title={`新版 After：${afterTitleText}（点击拉到 100% 新版）`}
+                      >
+                        <span className="db-curtain-side-title">{afterTitleText}</span>
+                        <span className="db-curtain-role-pill db-curtain-role-pill--after">
+                          新版<span className="db-curtain-role-en"> After</span>
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })()}
 
                 <div
                   ref={curtainViewportRef}
