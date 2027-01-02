@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using System.Diagnostics;
 using PrdAgent.Api.Extensions;
+using PrdAgent.Api.Services.Streaming;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 
@@ -1588,6 +1589,7 @@ public class InfraAgentSessionsController : ControllerBase
         var userId = this.GetRequiredUserId();
         var pageLimit = Math.Clamp(limit <= 0 ? 500 : limit, 1, 500);
         var cursor = afterSeq;
+        var release = new ReleaseSubscription();
         try
         {
             while (!ct.IsCancellationRequested)
@@ -1595,6 +1597,12 @@ public class InfraAgentSessionsController : ControllerBase
                 var items = await _service.ListEventsAsync(userId, id, cursor, pageLimit, ct);
                 if (items.Count == 0)
                 {
+                    if (release.ShouldReconnect)
+                    {
+                        // 旧工具箱只在 error 时才续读，普通 EOF 会让它一直停在最后一条。
+                        await Response.WriteAsync("event: error\ndata: {\"code\":\"STREAM_RECONNECT\"}\n\n", ct);
+                        return;
+                    }
                     await Response.WriteAsync($": keepalive {DateTimeOffset.UtcNow:O}\n\n", ct);
                     await Response.Body.FlushAsync(ct);
                     await Task.Delay(TimeSpan.FromSeconds(2), ct);

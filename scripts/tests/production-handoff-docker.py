@@ -49,7 +49,7 @@ server {{
     path.write_text(backend)
     slow = Path("slow").absolute()
     if not slow.exists():
-        slow.write_bytes(b"x" * 6144)
+        slow.write_bytes(b"x" * 12288)
     services = {key: {"image": IMAGE, "networks": [NETWORK]} for key in [*APPS, "gateway", "redis", "mongodb"]}
     services["mongodb"]["image"] = MONGO
     if revision == NEW:
@@ -129,13 +129,16 @@ def exercise():
             result = subprocess.run(["python3", SCRIPT, "check-relay", RELAY, gateway, conf, Path.cwd(), OLD])
             assert result.returncode != 0 and get("/api/version")["actualCommit"] == OLD
             handoff("check-relay")
-            with urllib.request.urlopen("http://" + http + "/api/slow", timeout=15) as response:
+            with urllib.request.urlopen("http://" + http + "/api/slow", timeout=30) as response:
                 assert response.read(1) == b"x"
                 switch(RELAY + ".conf")
                 before = time.monotonic()
                 handoff("rotate", destination="relay")
-                assert time.monotonic() - before > 2, "Nginx returned before the old worker drained"
-                assert response.read() == b"x" * 6143
+                assert time.monotonic() - before > 6, "Nginx returned before the old worker drained"
+                assert response.read() == b"x" * 12287
+                marker = "/tmp/map-renew-subscriptions"
+                execute("docker", "exec", compose("ps", "-q", "api"), "sh", "-ec", f"test -f {marker}")
+                execute("docker", "exec", RELAY + "-api", "sh", "-ec", f"test ! -e {marker}")
             handoff("pause-legacy")
             execute("docker", "exec", RELAY + "-api", "sh", "-ec", "[ -e /tmp/map-restore-pending ]")
             handoff("resume-legacy")

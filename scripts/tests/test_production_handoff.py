@@ -104,6 +104,49 @@ class ReleaseWiring(unittest.TestCase):
             roll.rotate("gateway", "branches/next.conf", "a")
             self.assertEqual(sleep.call_count, 2)
 
+    def test_only_renew_the_outgoing_pool_after_nginx_stops_accepting(self):
+        active = "PID COMMAND\n 123 nginx: worker process\n 456 nginx: worker process"
+        closing = active.replace("123 nginx: worker process", "123 nginx: worker process is shutting down")
+        with patch.object(roll, "docker", side_effect=[active, closing, "app", "original", "",
+                                                        closing, "relayapi", ""]) as docker:
+            roll.renew_subscriptions("gateway", {"123"}, RELAY, True)
+            self.assertEqual(docker.call_count, 1)
+            roll.renew_subscriptions("gateway", {"123"}, RELAY, True)
+            roll.renew_subscriptions("gateway", {"123"}, RELAY, False)
+            calls = [c.args for c in docker.call_args_list]
+            self.assertIn("label=com.docker.compose.project=app", calls[3])
+            self.assertIn("label=com.docker.compose.service=api", calls[3])
+            self.assertIn("label=" + roll.OWNER + "=" + RELAY, calls[6])
+            self.assertEqual([c for c in calls if c[0] == "exec"],
+                             [("exec", name, "touch", "-h", roll.RENEWAL_MARKER) for name in ("original", "relayapi")])
+        with patch.object(roll, "docker", side_effect=[closing, "app", "a\nb"]):
+            with self.assertRaisesRegex(RuntimeError, "唯一"):
+                roll.renew_subscriptions("gateway", {"123"}, RELAY, True)
+
+    def test_notifying_subscribers_is_never_proof_of_drain(self):
+        destination = f"branches/{RELAY}.conf"
+        with TemporaryDirectory() as root, patch.object(roll, "docker", return_value=destination), \
+                patch.object(roll, "report_drain") as report, patch.object(roll, "renew_subscriptions") as notify, \
+                patch.object(roll, "wait_turns") as turns, \
+                patch.object(roll, "workers", side_effect=[{"1"}, {"1"}, {"1", "2"}, {"1", "2"}, {"1", "2"}]), \
+                patch.object(roll.time, "monotonic", side_effect=[0, 5, 7, 38, roll.DRAIN_SECONDS + 1]), \
+                patch.object(roll.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "排空"):
+                roll.rotate("gateway", destination, "new", Path(root), RELAY)
+            self.assertEqual(notify.call_count, 2)
+            notify.assert_called_with("gateway", {"1"}, RELAY, True)
+            report.assert_called_once_with("gateway", 38)
+            turns.assert_not_called()
+            self.assertEqual(json.loads((Path(root) / "draining.json").read_text())["workers"], ["1"])
+
+    def test_api_renewal_contract_is_scoped_to_resumable_subscriptions(self):
+        api = ROOT / "prd-api/src/PrdAgent.Api"
+        self.assertIn(roll.RENEWAL_MARKER, (api / "Services/Streaming/ReleaseSubscription.cs").read_text())
+        consumers = {p.name for p in (api / "Controllers").rglob("*.cs") if "release.ShouldReconnect" in p.read_text()}
+        self.assertEqual(consumers, {"ChangelogController.cs", "GroupsController.cs", "ChatRunsController.cs",
+                                     "InfraAgentSessionsController.cs"})
+        self.assertIn("STREAM_RECONNECT", (api / "Controllers/Api/InfraAgentSessionsController.cs").read_text())
+
     def test_failed_reload_or_busy_stream_never_permits_retirement(self):
         with patch.object(roll, "docker", return_value="branches/next.conf") as docker, \
                 patch.object(roll, "workers", return_value={1}), \
