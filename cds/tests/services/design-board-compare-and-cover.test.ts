@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,9 +9,13 @@ import { createDesignWorkspaceRouter, normalizedDesignPath } from '../../src/rou
 import { DesignBoardService, InMemoryBoardRevisionStore } from '../../src/services/design-board.js';
 import { DesignWorkspaceService, type DesignActor } from '../../src/services/design-workspace.js';
 import {
+  buildBoardZipBytes,
+  parseBoardZipBytes,
+  parsePortableDcHtml,
   pickBoardCoverTarget,
   renderBoardReviewDocumentHtml,
   resolveBoardComparePairs,
+  toPortableDcHtml,
   type DesignBoardFrame,
 } from '../../src/shared/design-board.js';
 
@@ -24,11 +28,11 @@ const actor: DesignActor = {
   permissions: ['read', 'write', 'propose', 'review', 'feedback', 'implementation'],
 };
 
-// Minimal valid 1x1 PNG padded past 64 bytes so cache validation accepts it
-const FAKE_PNG = Buffer.concat([
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-  Buffer.alloc(120, 0x41),
-]);
+// Real valid 1x1 PNG (header + IHDR + IDAT + IEND + CRC32)
+const FAKE_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
 
 function makeFrame(overrides: Partial<DesignBoardFrame> & { id: string; code: string; title: string }): DesignBoardFrame {
   return {
@@ -93,6 +97,61 @@ describe('新旧对比关系解析与真实封面目标选择', () => {
       makeFrame({ id: 'p3', code: '1c', title: '方案 C · 极简流', x: 60, y: 1190 }),
     ];
     expect(resolveBoardComparePairs(regularExploration)).toHaveLength(0);
+
+    // 防止普通版本号文案「旧版本 / 新版本 / 更新版」被误判为卷帘对比
+    const versionNamedFrames = [
+      makeFrame({ id: 'v1', code: '01-v1', title: '旧版本发布日志', x: 60, y: 150 }),
+      makeFrame({ id: 'v2', code: '02-v2', title: '新版本发布日志', x: 1610, y: 150 }),
+      makeFrame({ id: 'v3', code: '03-v3', title: '更新版卡片视图', x: 60, y: 1190 }),
+    ];
+    expect(resolveBoardComparePairs(versionNamedFrames)).toHaveLength(0);
+  });
+
+  it('便携 .dc.html 与标准 .zip 导出再导入完整保留显式 compareGroup/compareRole/compareLabel', async () => {
+    const board = {
+      id: 'BRD-RT001',
+      projectId,
+      title: '显式对照往返测试',
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      author: { id: 'u', label: 'u' },
+      defaultLayout: 'compare-2' as const,
+      deviceHint: '',
+      frames: [
+        makeFrame({
+          id: 'f-alpha',
+          code: 'alpha',
+          title: '基准稿',
+          compareGroup: 'hero',
+          compareRole: 'before',
+          compareLabel: '首屏主卡片',
+        }),
+        makeFrame({
+          id: 'f-beta',
+          code: 'beta',
+          title: '优化稿',
+          compareGroup: 'hero',
+          compareRole: 'after',
+          compareLabel: '首屏主卡片',
+        }),
+      ],
+    };
+
+    const dcHtml = toPortableDcHtml(board);
+    const parsedDc = parsePortableDcHtml(dcHtml);
+    const dcPairs = resolveBoardComparePairs(parsedDc.frames);
+    expect(dcPairs).toHaveLength(1);
+    expect(dcPairs[0]?.source).toBe('explicit');
+    expect(dcPairs[0]?.group).toBe('hero');
+    expect(dcPairs[0]?.label).toBe('首屏主卡片');
+
+    const zipBytes = buildBoardZipBytes(board);
+    const parsedZip = await parseBoardZipBytes(zipBytes);
+    const zipPairs = resolveBoardComparePairs(parsedZip.frames);
+    expect(zipPairs).toHaveLength(1);
+    expect(zipPairs[0]?.source).toBe('explicit');
+    expect(zipPairs[0]?.group).toBe('hero');
+    expect(zipPairs[0]?.label).toBe('首屏主卡片');
   });
 
   it('pickBoardCoverTarget 优先胜出帧、其次首组对照 50/50 封面、最后首屏主画面，并支持未展开 sheets', () => {
@@ -345,8 +404,83 @@ describe('草稿对照字段持久化与真实封面缓存 / 并发保护 / HTTP
       const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const res = await fetch(`${origin}/api/projects/${projectId}/design/boards/${created.board.id}/cover`);
       expect(res.status).toBe(404);
+      expect(res.headers.get('cache-control')).toContain('no-store');
     } finally {
       server.close();
     }
+  });
+
+  it('并发严格不超过 2、损坏磁盘文件自动剔除重渲、连续降级写入事件日志并暴露 degraded 健康状态', async () => {
+    const cacheDir = await mkdtemp(path.join(os.tmpdir(), 'cds-cover-guard-'));
+    tempDirs.push(cacheDir);
+    const recordedEvents: Array<Record<string, unknown>> = [];
+    const store = new InMemoryBoardRevisionStore();
+
+    let active = 0;
+    let peakActive = 0;
+    const renderSnapshot = vi.fn(async () => {
+      active += 1;
+      peakActive = Math.max(peakActive, active);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      active -= 1;
+      return FAKE_PNG;
+    });
+
+    const boardService = new DesignBoardService(store, {
+      renderSnapshot,
+      coverCacheDir: cacheDir,
+      serverEventLogStore: {
+        record: entry => recordedEvents.push(entry as unknown as Record<string, unknown>),
+      },
+    });
+
+    const boardIds: string[] = [];
+    for (let i = 1; i <= 6; i += 1) {
+      const created = await boardService.create(projectId, actor, {
+        title: `并发封面 ${i}`,
+        frames: [{ code: '01', title: `画面 ${i}`, html: `<!doctype html><html><body>#${i}</body></html>` }],
+      });
+      boardIds.push(created.board.id);
+    }
+
+    const results = await Promise.all(
+      boardIds.map(id => boardService.renderBoardCoverPng(projectId, actor, id)),
+    );
+    expect(results.every(r => r.status === 'ok')).toBe(true);
+    expect(peakActive).toBeLessThanOrEqual(2);
+
+    // 写入截断损坏 PNG 缓存文件，冷内存服务应拒绝并重渲有效 PNG
+    const targetId = boardIds[0]!;
+    const digest = (await boardService.list(projectId, actor, { summary: true })).find(b => b.id === targetId)?.coverDigest!;
+    const corruptPath = path.join(cacheDir, `${targetId.toLowerCase()}-${digest}.png`);
+    await writeFile(corruptPath, Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(100, 0x00)]));
+
+    const repairRender = vi.fn(async () => FAKE_PNG);
+    const coldCheck = new DesignBoardService(store, {
+      renderSnapshot: repairRender,
+      coverCacheDir: cacheDir,
+    });
+    const repaired = await coldCheck.renderBoardCoverPng(projectId, actor, targetId);
+    expect(repaired.status).toBe('ok');
+    expect(repairRender).toHaveBeenCalledTimes(1);
+
+    // 连续渲染失败：记录诊断事件并翻转 getCoverHealth().degraded = true
+    const failingService = new DesignBoardService(store, {
+      renderSnapshot: async () => {
+        throw new Error('chromium_crashed');
+      },
+      serverEventLogStore: {
+        record: entry => recordedEvents.push(entry as unknown as Record<string, unknown>),
+      },
+    });
+    const f1 = await failingService.renderBoardCoverPng(projectId, actor, boardIds[0]!);
+    const f2 = await failingService.renderBoardCoverPng(projectId, actor, boardIds[1]!);
+    expect(f1.status).toBe('unavailable');
+    expect(f2.status).toBe('unavailable');
+    const health = failingService.getCoverHealth();
+    expect(health.degraded).toBe(true);
+    expect(health.consecutiveFailures).toBe(2);
+    expect(health.lastFailureReason).toContain('chromium_crashed');
+    expect(recordedEvents.some(e => e.action === 'design-board.cover-degraded')).toBe(true);
   });
 });

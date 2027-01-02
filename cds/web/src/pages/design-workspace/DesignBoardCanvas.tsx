@@ -1860,11 +1860,13 @@ export function DesignBoardCanvas({
   const [curtainDragging, setCurtainDragging] = useState<boolean>(false);
   const curtainViewportRef = useRef<HTMLDivElement | null>(null);
   const pendingEnterCurtainRef = useRef<{ pairKey?: string } | null>(null);
+  const appliedInitialCurtainSeedRef = useRef<string>('');
 
   useEffect(() => {
     if (!presentMode) {
       setPresentViewMode('slides');
       setCurtainDragging(false);
+      appliedInitialCurtainSeedRef.current = '';
       return;
     }
     const pending = pendingEnterCurtainRef.current;
@@ -1882,7 +1884,13 @@ export function DesignBoardCanvas({
       }
       return;
     }
-    if (initialPresentView === 'curtain' && presentComparePairs.length > 0) {
+    const seedKey = `${activeBoard.id}::${displayedSheetId ?? ''}::${initialPresentView}::${initialFrameCode ?? ''}`;
+    if (
+      initialPresentView === 'curtain' &&
+      presentComparePairs.length > 0 &&
+      appliedInitialCurtainSeedRef.current !== seedKey
+    ) {
+      appliedInitialCurtainSeedRef.current = seedKey;
       setPresentViewMode('curtain');
       const matched = initialFrameCode
         ? presentComparePairs.find(
@@ -1891,9 +1899,12 @@ export function DesignBoardCanvas({
               item.pair.before.code.toLowerCase() === initialFrameCode.toLowerCase(),
           )
         : undefined;
-      setCurtainPairKey(prev => matched?.key ?? (prev && presentComparePairs.some(item => item.key === prev) ? prev : presentComparePairs[0]!.key));
+      setCurtainPairKey(prev =>
+        matched?.key ??
+        (prev && presentComparePairs.some(item => item.key === prev) ? prev : presentComparePairs[0]!.key),
+      );
     }
-  }, [presentMode, initialPresentView, initialFrameCode, presentComparePairs]);
+  }, [presentMode, activeBoard.id, displayedSheetId, initialPresentView, initialFrameCode, presentComparePairs]);
 
   useEffect(() => {
     if (!presentMode) return;
@@ -1918,6 +1929,20 @@ export function DesignBoardCanvas({
   );
   const isCurtainActive =
     presentMode && presentViewMode === 'curtain' && Boolean(activeCurtainItem);
+
+  const selectCurtainPair = useCallback(
+    (item: (typeof presentComparePairs)[number]) => {
+      setCurtainPairKey(item.key);
+      setCurtainPct(50);
+      appliedInitialCurtainSeedRef.current = `${activeBoard.id}::${displayedSheetId ?? ''}::curtain::${item.pair.after.code}`;
+      onTogglePresent(true, item.pair.after.code, item.sheet.id, {
+        scope: effectivePresentScope,
+        fromOverview: presentReturnToOverview,
+        view: 'curtain',
+      });
+    },
+    [activeBoard.id, displayedSheetId, effectivePresentScope, onTogglePresent, presentReturnToOverview],
+  );
 
   const openCurtainCompare = useCallback(
     (explicitPair?: DesignBoardComparePair, explicitSheetId?: string) => {
@@ -4073,14 +4098,14 @@ export function DesignBoardCanvas({
             event.preventDefault();
             const cIdx = Math.max(0, presentComparePairs.findIndex(p => p.key === activeCurtainItem.key));
             const prevPair = presentComparePairs[(cIdx - 1 + presentComparePairs.length) % presentComparePairs.length];
-            if (prevPair) setCurtainPairKey(prevPair.key);
+            if (prevPair) selectCurtainPair(prevPair);
             return;
           }
           if ((event.key === ']' || event.key === 'ArrowDown') && presentComparePairs.length > 1) {
             event.preventDefault();
             const cIdx = Math.max(0, presentComparePairs.findIndex(p => p.key === activeCurtainItem.key));
             const nextPair = presentComparePairs[(cIdx + 1) % presentComparePairs.length];
-            if (nextPair) setCurtainPairKey(nextPair.key);
+            if (nextPair) selectCurtainPair(nextPair);
             return;
           }
           if (event.key === 'Escape') {
@@ -6343,10 +6368,7 @@ export function DesignBoardCanvas({
                 disabled={presentComparePairs.length <= 1}
                 title={prevCurtainItem ? `上一组：${prevCurtainItem.pair.label}（[ 键）` : '当前仅一组对比'}
                 onClick={() => {
-                  if (prevCurtainItem) {
-                    setCurtainPairKey(prevCurtainItem.key);
-                    setCurtainPct(50);
-                  }
+                  if (prevCurtainItem) selectCurtainPair(prevCurtainItem);
                 }}
               >
                 <ChevronLeft size={isMobile ? 20 : 24} />
@@ -6532,10 +6554,7 @@ export function DesignBoardCanvas({
                 disabled={presentComparePairs.length <= 1}
                 title={nextCurtainItem ? `下一组：${nextCurtainItem.pair.label}（] 键）` : '当前仅一组对比'}
                 onClick={() => {
-                  if (nextCurtainItem) {
-                    setCurtainPairKey(nextCurtainItem.key);
-                    setCurtainPct(50);
-                  }
+                  if (nextCurtainItem) selectCurtainPair(nextCurtainItem);
                 }}
               >
                 <ChevronRight size={isMobile ? 20 : 24} />
@@ -6628,10 +6647,7 @@ export function DesignBoardCanvas({
                     data-testid={`curtain-pair-tab-${idx + 1}`}
                     data-reel-state={isCurrentPair ? 'current' : 'upcoming'}
                     aria-pressed={isCurrentPair}
-                    onClick={() => {
-                      setCurtainPairKey(item.key);
-                      setCurtainPct(50);
-                    }}
+                    onClick={() => selectCurtainPair(item)}
                   >
                     <span className="db-curtain-pair-glyph" aria-hidden="true">
                       <Columns2 size={15} />
@@ -8275,6 +8291,20 @@ export function DesignBoardCanvas({
               <Share2 size={16} />
             </button>
 
+            {activeSheetComparePairs.length > 0 && !allArtifactsOpen && (
+              <button
+                type="button"
+                className="db-u-btn db-u-btn--curtain"
+                data-testid="board-curtain-compare-btn"
+                title={`一键开启卷帘滑动针对比（当前纸张含 ${activeSheetComparePairs.length} 组新旧对照）`}
+                onClick={() => openCurtainCompare()}
+              >
+                <Columns2 size={14} />
+                <span>卷帘对比</span>
+                <small className="db-curtain-btn-count">{activeSheetComparePairs.length}</small>
+              </button>
+            )}
+
             <details ref={moreToolsRef} className="db-topbar-more-menu">
               <summary
                 className="db-u-btn db-u-btn--icon db-u-btn--soft"
@@ -8349,20 +8379,6 @@ export function DesignBoardCanvas({
                 </button>
               </div>
             </details>
-
-            {activeSheetComparePairs.length > 0 && !allArtifactsOpen && (
-              <button
-                type="button"
-                className="db-u-btn db-u-btn--curtain"
-                data-testid="board-curtain-compare-btn"
-                title={`一键开启卷帘滑动针对比（当前纸张含 ${activeSheetComparePairs.length} 组新旧对照）`}
-                onClick={() => openCurtainCompare()}
-              >
-                <Columns2 size={14} />
-                <span>卷帘对比</span>
-                <small className="db-curtain-btn-count">{activeSheetComparePairs.length}</small>
-              </button>
-            )}
 
             <button
               type="button"

@@ -453,7 +453,7 @@ export function createDesignWorkspaceRouter(deps: {
       return;
     }
     if (cover.status !== 'ok') {
-      res.setHeader('Cache-Control', 'private, max-age=60');
+      res.setHeader('Cache-Control', 'private, no-store');
       res.status(404).json({ error: 'board_cover_unavailable', status: cover.status });
       return;
     }

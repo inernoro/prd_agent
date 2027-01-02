@@ -360,8 +360,8 @@ function parseImplicitCompareCode(code: string): { baseKey: string; role: Design
 }
 
 function inferTitleCompareRole(title: string): DesignBoardCompareRole | null {
-  const hasBefore = /(?:现状|旧版|\bbefore\b)/i.test(title);
-  const hasAfter = /(?:改造后|改版后|新版|\bafter\b)/i.test(title);
+  const hasBefore = /(?:现状|改造前|优化前|修改前|旧版(?!本)|\bbefore\b)/i.test(title);
+  const hasAfter = /(?:改造后|改版后|优化后|修改后|(?<!更)新版(?!本)|\bafter\b)/i.test(title);
   if (hasBefore && !hasAfter) return 'before';
   if (hasAfter && !hasBefore) return 'after';
   return null;
@@ -461,7 +461,8 @@ export function resolveBoardComparePairs(frames: readonly DesignBoardFrame[]): D
     const roleA = parseImplicitCompareCode(a.code)?.role ?? inferTitleCompareRole(a.title);
     const roleB = parseImplicitCompareCode(b.code)?.role ?? inferTitleCompareRole(b.title);
     const sameRow = Math.abs(a.y - b.y) <= 140 && a.x < b.x;
-    if (roleA === 'before' && roleB === 'after' && sameRow) {
+    const sameDeviceClass = (a.width <= 480) === (b.width <= 480);
+    if (roleA === 'before' && roleB === 'after' && sameRow && sameDeviceClass) {
       usedIds.add(a.id);
       usedIds.add(b.id);
       const group = `row-${pairs.length + 1}`;
@@ -670,6 +671,9 @@ export interface JsonCanvasFileNode {
     code: string;
     sandbox: string;
     template?: DesignBoardTemplateKind | null;
+    compareGroup?: string;
+    compareRole?: DesignBoardCompareRole;
+    compareLabel?: string;
     winner?: boolean;
     voteCount?: number;
   };
@@ -791,6 +795,9 @@ export function toJsonCanvasDocument(board: DesignBoardEntry): JsonCanvasDocumen
       code: frame.code,
       sandbox: 'allow-scripts',
       template: frame.template ?? null,
+      ...(frame.compareGroup ? { compareGroup: frame.compareGroup } : {}),
+      ...(frame.compareRole ? { compareRole: frame.compareRole } : {}),
+      ...(frame.compareLabel ? { compareLabel: frame.compareLabel } : {}),
       ...(board.winnerFrameId === frame.id ? { winner: true } : {}),
       ...(frame.votes?.length ? { voteCount: frame.votes.length } : {}),
     },
@@ -922,6 +929,12 @@ export function applyJsonCanvasDocument(
     const resolvedTemplate = hasExplicitTemplateProp
       ? node.x_cds.template ?? undefined
       : existing?.template;
+    const resolvedCompareGroup =
+      normalizeCompareGroup(node.x_cds?.compareGroup) ?? existing?.compareGroup;
+    const resolvedCompareRole =
+      normalizeCompareRole(node.x_cds?.compareRole) ?? existing?.compareRole;
+    const resolvedCompareLabel =
+      normalizeCompareLabel(node.x_cds?.compareLabel) ?? existing?.compareLabel;
     usedFrameIds.add(frameId);
     const { template: _prevTemplate, ...existingWithoutTemplate } = existing ?? ({} as Partial<DesignBoardFrame>);
     nextFrames.push({
@@ -935,6 +948,9 @@ export function applyJsonCanvasDocument(
       width,
       height,
       ...(resolvedTemplate ? { template: resolvedTemplate } : {}),
+      ...(resolvedCompareGroup ? { compareGroup: resolvedCompareGroup } : {}),
+      ...(resolvedCompareRole ? { compareRole: resolvedCompareRole } : {}),
+      ...(resolvedCompareLabel ? { compareLabel: resolvedCompareLabel } : {}),
     });
   });
 
@@ -2667,7 +2683,7 @@ export function toPortableDcHtml(
       const notePeekBtn = linkedNote
         ? `<button type="button" class="mini-btn" data-peek-note="${escapeHtmlAttr(linkedNote.id)}" title="查看或收起此画面的方案说明">说明</button>`
         : '';
-      return `    <section class="${isWinner ? 'is-winner' : ''}" data-artboard-id="${escapeHtmlAttr(frame.code)}" data-frame-id="${escapeHtmlAttr(frame.id)}" data-file="${escapeHtmlAttr(frame.file)}" data-title="${escapeHtmlAttr(frame.title)}" data-clean-title="${escapeHtmlAttr(cleanTitle)}" data-x="${Math.round(frame.x)}" data-y="${Math.round(frame.y)}" data-width="${w}" data-height="${h}"${narrowAttr}${frame.template ? ` data-template="${escapeHtmlAttr(frame.template)}"` : ''} style="position:absolute;left:${Math.round(frame.x)}px;top:${Math.round(frame.y)}px;width:${w}px;--max-hs:${maxHs};--max-hbs:${maxHbs};">
+      return `    <section class="${isWinner ? 'is-winner' : ''}" data-artboard-id="${escapeHtmlAttr(frame.code)}" data-frame-id="${escapeHtmlAttr(frame.id)}" data-file="${escapeHtmlAttr(frame.file)}" data-title="${escapeHtmlAttr(frame.title)}" data-clean-title="${escapeHtmlAttr(cleanTitle)}" data-x="${Math.round(frame.x)}" data-y="${Math.round(frame.y)}" data-width="${w}" data-height="${h}"${narrowAttr}${frame.template ? ` data-template="${escapeHtmlAttr(frame.template)}"` : ''}${frame.compareGroup ? ` data-compare-group="${escapeHtmlAttr(frame.compareGroup)}"` : ''}${frame.compareRole ? ` data-compare-role="${escapeHtmlAttr(frame.compareRole)}"` : ''}${frame.compareLabel ? ` data-compare-label="${escapeHtmlAttr(frame.compareLabel)}"` : ''} style="position:absolute;left:${Math.round(frame.x)}px;top:${Math.round(frame.y)}px;width:${w}px;--max-hs:${maxHs};--max-hbs:${maxHbs};">
       <header class="frame-head" data-focus-dbl="${escapeHtmlAttr(frame.id)}" title="按住任意位置拖移画布；双击标题居中聚焦此画面">
         <span class="frame-head-title"><span class="frame-dot"></span><span class="frame-code">${escapeHtmlAttr(frame.code)}</span><span class="frame-name">${escapeHtmlAttr(cleanTitle)}</span>${winnerBadge}${commentChip}<span class="meta-chip meta-chip--tweak" data-tweak-chip="${escapeHtmlAttr(frame.id)}" style="display:none"></span></span>
         <span class="frame-head-actions">
@@ -3859,6 +3875,9 @@ export function parsePortableDcHtml(
     const width = Number(readAttr(attrs, 'data-width'));
     const height = Number(readAttr(attrs, 'data-height'));
     const template = readAttr(attrs, 'data-template') as DesignBoardTemplateKind | undefined;
+    const compareGroup = normalizeCompareGroup(readAttr(attrs, 'data-compare-group'));
+    const compareRole = normalizeCompareRole(readAttr(attrs, 'data-compare-role'));
+    const compareLabel = normalizeCompareLabel(readAttr(attrs, 'data-compare-label'));
 
     let frameHtml = b64Map.get(id);
     if (!frameHtml) {
@@ -3886,6 +3905,9 @@ export function parsePortableDcHtml(
       width: Number.isFinite(width) && width >= 200 ? Math.round(width) : 375,
       height: Number.isFinite(height) && height >= 200 ? Math.round(height) : 660,
       ...(template ? { template } : { templateCleared: true }),
+      ...(compareGroup ? { compareGroup } : {}),
+      ...(compareRole ? { compareRole } : {}),
+      ...(compareLabel ? { compareLabel } : {}),
       html: frameHtml,
     });
   }
@@ -5369,6 +5391,9 @@ export async function parseBoardZipBytes(
         width: Number.isFinite(n.width) ? Math.round(n.width) : 375,
         height: Number.isFinite(n.height) ? Math.round(n.height) : 660,
         ...(n.x_cds?.template ? { template: n.x_cds.template } : {}),
+        ...(normalizeCompareGroup(n.x_cds?.compareGroup) ? { compareGroup: normalizeCompareGroup(n.x_cds?.compareGroup) } : {}),
+        ...(normalizeCompareRole(n.x_cds?.compareRole) ? { compareRole: normalizeCompareRole(n.x_cds?.compareRole) } : {}),
+        ...(normalizeCompareLabel(n.x_cds?.compareLabel) ? { compareLabel: normalizeCompareLabel(n.x_cds?.compareLabel) } : {}),
         ...(matchedHtml ? { html: matchedHtml } : {}),
       };
     });

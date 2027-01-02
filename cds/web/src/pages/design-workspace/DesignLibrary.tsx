@@ -730,12 +730,44 @@ function BoardEditorialFace({
     );
   }
 
+  const nonEmptySheets = (board.sheetSummaries ?? []).filter(s => (s.frameCount ?? 0) > 0);
+  if ((board.totalFrameCount ?? 0) > 0 && nonEmptySheets.length > 0) {
+    const primarySheet = nonEmptySheets[0]!;
+    return (
+      <div
+        className="db-editorial-face"
+        data-face-theme={theme}
+        data-compact={compact ? 'true' : undefined}
+        style={{ '--db-face-accent': brandAccent } as CSSProperties}
+      >
+        <div className="db-editorial-top">
+          <span className="db-editorial-dot" aria-hidden="true" />
+          <span className="db-editorial-eyebrow">
+            {nonEmptySheets.length} 张含画面纸张 · {board.totalFrameCount} 屏
+          </span>
+        </div>
+        <strong className="db-editorial-headline">{primarySheet.title || board.title}</strong>
+        {!compact && nonEmptySheets.length > 1 && (
+          <div className="db-editorial-sheets">
+            {nonEmptySheets.slice(0, 2).map(s => (
+              <span key={s.id} className="db-editorial-sheet-pill">
+                {s.title}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="db-editorial-face db-editorial-face--empty" data-face-theme={theme}>
       <span className="db-editorial-sub">空白草稿</span>
     </div>
   );
 }
+
+const MAX_BOARD_COVER_RETRIES = 3;
 
 function BoardRealCoverOverlay({
   projectId,
@@ -746,21 +778,75 @@ function BoardRealCoverOverlay({
   board: DesignBoardEntry;
   folder?: boolean;
 }) {
+  const src = projectId && board.coverDigest && !isPrototypeBuild()
+    ? designBoardCover(projectId, board.id, board.coverDigest)
+    : '';
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const [retrySeq, setRetrySeq] = useState(0);
+  const retryTimerRef = useRef<number | null>(null);
+  const probeAbortRef = useRef<AbortController | null>(null);
+  const retrySeqRef = useRef(0);
 
-  if (!projectId || !board.coverDigest || isPrototypeBuild()) return null;
-  const src = designBoardCover(projectId, board.id, board.coverDigest);
+  useEffect(() => {
+    setRetrySeq(0);
+    retrySeqRef.current = 0;
+    return () => {
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      probeAbortRef.current?.abort();
+      probeAbortRef.current = null;
+    };
+  }, [src]);
+
+  if (!src) return null;
   if (failedSrc === src) return null;
+
+  const handleCoverError = () => {
+    if (retrySeqRef.current >= MAX_BOARD_COVER_RETRIES || typeof fetch !== 'function') {
+      setFailedSrc(src);
+      return;
+    }
+    probeAbortRef.current?.abort();
+    const controller = new AbortController();
+    probeAbortRef.current = controller;
+    void fetch(src, { credentials: 'same-origin', signal: controller.signal })
+      .then(res => {
+        if (controller.signal.aborted) return;
+        if (res.status === 200 && (res.headers.get('content-type') ?? '').includes('image/')) {
+          retrySeqRef.current += 1;
+          setRetrySeq(retrySeqRef.current);
+          return;
+        }
+        if (res.status === 202) {
+          const retryAfterSec = Number(res.headers.get('retry-after'));
+          const delayMs = Math.min(8000, Math.max(2000, Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? retryAfterSec * 1000 : 2500));
+          retrySeqRef.current += 1;
+          const nextAttempt = retrySeqRef.current;
+          if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
+          retryTimerRef.current = window.setTimeout(() => {
+            retryTimerRef.current = null;
+            setRetrySeq(nextAttempt);
+          }, delayMs);
+          return;
+        }
+        setFailedSrc(src);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailedSrc(src);
+      });
+  };
 
   return (
     <LibraryCoverImage
-      key={src}
+      key={`${src}#${retrySeq}`}
       src={src}
       folder={folder}
       className={`db-paper-cover-img${loadedSrc === src ? ' is-loaded' : ''}`}
       onLoad={() => setLoadedSrc(src)}
-      onError={() => setFailedSrc(src)}
+      onError={handleCoverError}
     />
   );
 }
