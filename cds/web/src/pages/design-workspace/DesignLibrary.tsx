@@ -575,7 +575,7 @@ function DesignCover({ projectId, entry, version, theme, pending, richFallback, 
     ?? version.cover ?? shot?.[selectedTheme];
   if (render) {
     const src = designArtifact(projectId, render.id);
-    if (folder || failedSrc !== src) {
+    if (failedSrc !== src) {
       const isLoaded = loadedSrc === src;
       return (
         <div
@@ -596,7 +596,7 @@ function DesignCover({ projectId, entry, version, theme, pending, richFallback, 
             folder={folder}
             className={`dw-cover-img${isLoaded ? ' is-loaded' : ''}`}
             onLoad={() => setLoadedSrc(src)}
-            onError={!folder ? () => setFailedSrc(src) : undefined}
+            onError={() => setFailedSrc(src)}
           />
         </div>
       );

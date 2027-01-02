@@ -375,6 +375,19 @@ describe('原生黑洞比例、15° 暖玻璃骨架与封面/纸叠舒展过渡'
         });
       }).toEqual({ opacity: 1, filter: 'none' });
 
+      // Toggling data-just-updated must NOT replay db-paper-unfold on .db-frame-viewport
+      const replayedAfterUpdate = await page.evaluate(() => {
+        const node = document.querySelector('[data-testid="board-frame-01-home"]') as HTMLElement | null;
+        const vp = node?.querySelector('.db-frame-viewport') as HTMLElement | null;
+        if (!node || !vp) return -1;
+        node.setAttribute('data-just-updated', 'true');
+        void vp.offsetWidth;
+        node.removeAttribute('data-just-updated');
+        void vp.offsetWidth;
+        return vp.getAnimations().filter(a => (a as CSSAnimation).animationName === 'db-paper-unfold').length;
+      });
+      expect(replayedAfterUpdate).toBe(0);
+
       // 2. Present Mode Loading Skeleton
       holdBoardDetail = true;
       await page.goto('http://cds.test/design?project=prd-agent&board=BRD-LOAD01&mode=present&frame=01-home', { waitUntil: 'domcontentloaded' });
@@ -419,6 +432,7 @@ describe('原生黑洞比例、15° 暖玻璃骨架与封面/纸叠舒展过渡'
 
       const coverCard = page.getByTestId('design-card-DSN-COVER1');
       await coverCard.waitFor({ state: 'visible' });
+      await coverCard.scrollIntoViewIfNeeded();
 
       const pendingCoverMetrics = await page.evaluate(() => {
         const card = document.querySelector('[data-testid="design-card-DSN-COVER1"]');
@@ -428,12 +442,18 @@ describe('原生黑洞比例、15° 暖玻璃骨架与封面/纸叠舒展过渡'
         const orb = card.querySelector('.dw-cover-loader .cds-logo-loader-mark') as HTMLElement | null;
         const imgs = card.querySelectorAll('.dw-thumb img');
         const imgStyle = imgs[0] ? getComputedStyle(imgs[0]) : null;
+        const thumbRect = card.querySelector('.dw-thumb')?.getBoundingClientRect();
+        const hitEl = thumbRect
+          ? document.elementFromPoint(thumbRect.left + thumbRect.width / 2, thumbRect.top + thumbRect.height / 2)
+          : null;
         return {
           state: stage?.getAttribute('data-cover-state'),
           imgCount: imgs.length,
           imgOpacity: imgStyle?.opacity,
           loaderOpacity: loader ? getComputedStyle(loader).opacity : null,
           orbWidth: orb ? orb.getBoundingClientRect().width : 0,
+          hitInfo: hitEl ? `${hitEl.tagName}.${hitEl.className}` : 'null',
+          hitIsCardCover: Boolean(hitEl?.closest('.dw-card-cover')),
         };
       });
       expect(pendingCoverMetrics).not.toBeNull();
@@ -442,8 +462,10 @@ describe('原生黑洞比例、15° 暖玻璃骨架与封面/纸叠舒展过渡'
       expect(pendingCoverMetrics!.imgOpacity).toBe('0');
       expect(pendingCoverMetrics!.loaderOpacity).toBe('1');
       expect(pendingCoverMetrics!.orbWidth).toBeGreaterThanOrEqual(30);
+      expect(pendingCoverMetrics!.hitInfo).toContain('dw-card-cover');
+      expect(pendingCoverMetrics!.hitIsCardCover).toBe(true);
 
-      // Release cover PNG -> verify blur-to-sharp reveal completes smoothly
+      // Release cover PNG -> verify blur-to-sharp reveal completes smoothly and click target stays .dw-card-cover
       holdCoverPng = false;
       flush(coverResolvers);
       await expect.poll(async () => {
@@ -452,14 +474,19 @@ describe('原生黑洞比例、15° 暖玻璃骨架与封面/纸叠舒展过渡'
           const stage = card?.querySelector('.dw-cover-stage');
           const img = card?.querySelector('.dw-cover-img') as HTMLElement | null;
           const loader = card?.querySelector('.dw-cover-loader') as HTMLElement | null;
+          const thumbRect = card?.querySelector('.dw-thumb')?.getBoundingClientRect();
+          const hitEl = thumbRect
+            ? document.elementFromPoint(thumbRect.left + thumbRect.width / 2, thumbRect.top + thumbRect.height / 2)
+            : null;
           return {
             state: stage?.getAttribute('data-cover-state'),
             imgOpacity: img ? Number(getComputedStyle(img).opacity) : 0,
             imgFilter: img ? getComputedStyle(img).filter : '',
             loaderOpacity: loader ? Number(getComputedStyle(loader).opacity) : 1,
+            hitIsCardCover: Boolean(hitEl?.closest('.dw-card-cover')),
           };
         });
-      }).toEqual({ state: 'loaded', imgOpacity: 1, imgFilter: 'none', loaderOpacity: 0 });
+      }).toEqual({ state: 'loaded', imgOpacity: 1, imgFilter: 'none', loaderOpacity: 0, hitIsCardCover: true });
 
       expect(pageErrors).toEqual([]);
       await context.close();

@@ -352,11 +352,13 @@
 /* ── 正式稿件封面柔焦渐清过渡（Apple Photos Blur-to-Sharp，消除加载中 1px 白框黑盒）── */
 .dw-cover-stage {
   position: relative;
+  z-index: 0;
   display: block;
   width: 100%;
   height: 100%;
   overflow: hidden;
   border-radius: 6px;
+  pointer-events: none;
 }
 .dw-cover-stage--folder {
   border-radius: inherit;
@@ -399,6 +401,7 @@
   object-position: center;
   display: block;
   padding: 5px;
+  pointer-events: none;
   opacity: 0;
   filter: blur(6px);
   transform: scale(1.02);
