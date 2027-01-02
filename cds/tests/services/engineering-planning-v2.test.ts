@@ -345,14 +345,19 @@ describe('Engineering Planning v2: plain language, silent capture, milestones, P
     })).rejects.toMatchObject({ status: 422, code: 'plain_language_required' } satisfies Partial<PlanningError>);
   });
 
-  it('does not promote branch decisions to main when a stacked PR merges into a non-default branch', async () => {
+  it('handles CDS default branch IDs, rejects missing baseRef merges, and transitively promotes stacked PRs once parent lands on main', async () => {
     const store = await createTempStore();
     const service = new EngineeringPlanningService(
       store,
       () => new Date('2027-01-02T12:20:00.000Z'),
       {
         repositoryFor: () => 'inernoro/prd_agent',
-        defaultBranchFor: () => 'main',
+        // Simulates CDS Project.defaultBranch storing a branch record ID instead of git branch name
+        defaultBranchFor: () => 'prd-agent-main',
+      },
+      undefined,
+      {
+        branchesFor: () => [{ id: 'prd-agent-main', branch: 'main', label: '主线', status: 'running', isDefault: true }],
       },
     );
 
@@ -370,6 +375,31 @@ describe('Engineering Planning v2: plain language, silent capture, milestones, P
     });
     const decId = (captured.result as { id: string }).id;
 
+    // 1) Merged PR missing baseRef must NOT promote blindly
+    await service.recordGithubObservation(projectId, {
+      type: 'pull_request',
+      pullRequest: {
+        number: 901,
+        repository: 'inernoro/prd_agent',
+        url: 'https://github.com/inernoro/prd_agent/pull/901',
+        title: '缺少基线分支的合并快照',
+        author: 'inernoro',
+        state: 'merged',
+        headBranch: 'feat/child-stack',
+        headSha: '9999999999999999999999999999999999999999',
+        decisionRefs: [decId],
+        debtRefs: [],
+        observation: { action: 'closed', deliveryId: 'deliv-901' },
+        checks: {},
+        openedAt: '2027-01-02T11:50:00.000Z',
+        updatedAt: '2027-01-02T11:55:00.000Z',
+        mergedAt: '2027-01-02T11:55:00.000Z',
+      },
+    });
+    let history = await service.decisionHistory(projectId, humanWriter);
+    expect(history.decisions[0]).toMatchObject({ id: decId, track: 'branch', branch: 'feat/child-stack' });
+
+    // 2) Child PR merges into parent feature branch -> stays on branch track
     await service.recordGithubObservation(projectId, {
       type: 'pull_request',
       pullRequest: {
@@ -394,13 +424,46 @@ describe('Engineering Planning v2: plain language, silent capture, milestones, P
       },
     });
 
-    const history = await service.decisionHistory(projectId, humanWriter);
+    history = await service.decisionHistory(projectId, humanWriter);
     expect(history.decisions[0]).toMatchObject({
       id: decId,
       track: 'branch',
       branch: 'feat/child-stack',
     });
     expect(history.decisions[0].mergedFromBranch).toBeUndefined();
+
+    // 3) Parent PR later merges into Git default branch 'main' -> child decision transitively promotes to main
+    await service.recordGithubObservation(projectId, {
+      type: 'pull_request',
+      pullRequest: {
+        number: 903,
+        repository: 'inernoro/prd_agent',
+        url: 'https://github.com/inernoro/prd_agent/pull/903',
+        title: '合并父特性分支到主干',
+        author: 'inernoro',
+        state: 'merged',
+        headBranch: 'feat/parent-stack',
+        baseRef: 'main',
+        headSha: 'cccccccccccccccccccccccccccccccccccccccc',
+        mergeCommitSha: 'dddddddddddddddddddddddddddddddddddddddd',
+        mergeDeliveryId: 'deliv-903',
+        decisionRefs: [],
+        debtRefs: [],
+        observation: { action: 'closed', deliveryId: 'deliv-903' },
+        checks: {},
+        openedAt: '2027-01-02T12:26:00.000Z',
+        updatedAt: '2027-01-02T12:30:00.000Z',
+        mergedAt: '2027-01-02T12:30:00.000Z',
+      },
+    });
+
+    history = await service.decisionHistory(projectId, humanWriter);
+    expect(history.decisions[0]).toMatchObject({
+      id: decId,
+      track: 'main',
+      mergedFromBranch: 'feat/child-stack',
+      mergedAt: '2027-01-02T12:30:00.000Z',
+    });
   });
 
   it('preserves explicit active milestone status on unrelated updates and lets propose agents reach milestones', async () => {
@@ -439,8 +502,27 @@ describe('Engineering Planning v2: plain language, silent capture, milestones, P
     expect(reached.result).toMatchObject({ id: msId, status: 'reached', reachedAt: '2027-01-02' });
   });
 
-  it('allows propose agents to curate designs and retains updated goal snapshots across design versions', async () => {
+  it('allows propose agents to curate designs, skips open discussion threads, checks frozen version, and deduplicates unchanged goals across versions', async () => {
     const entry = makeDesignFixture();
+    entry.frozen = 41;
+    // Add an open working thread WITH replies that must NOT be curated as a confirmed decision
+    entry.feedback?.push({
+      id: 'FDB-OPEN-WITH-REPLY',
+      version: 41,
+      createdAt: '2027-01-01T10:00:00.000Z',
+      author: { kind: 'human', id: 'u1', label: '负责人' },
+      status: 'open',
+      stage: 'working',
+      title: '仍在讨论中的卡片间距选项',
+      body: '还没定方案，大家先看看两种间距',
+      replies: [{
+        id: 'R-open-1',
+        at: '2027-01-01T10:05:00.000Z',
+        author: { kind: 'agent', id: 'a1', label: '设计智能体' },
+        body: '还没有结论，请先比较两种方案。',
+      }],
+    } as NonNullable<DesignEntry['feedback']>[number]);
+
     const store = await createTempStore();
     const service = new EngineeringPlanningService(
       store,
@@ -456,7 +538,11 @@ describe('Engineering Planning v2: plain language, silent capture, milestones, P
     const v41 = await service.curateFromDesign(projectId, agentActor, 'DSN-0E5D8912', 'curate-v41');
     expect('milestones' in v41.result && 'decisions' in v41.result).toBe(true);
 
-    // Advance design entry to V42 with updated G-01 text
+    let history = await service.decisionHistory(projectId, humanWriter);
+    expect(history.milestones?.[0]).toMatchObject({ status: 'reached' });
+    expect(history.decisions.some(d => d.title.includes('仍在讨论中的卡片间距选项'))).toBe(false);
+
+    // Advance design entry to unfrozen V42 (entry.frozen stays 41), changing G-01 while keeping G-02 identical
     entry.versions.push({
       ...entry.versions[0],
       version: 42,
@@ -468,6 +554,7 @@ describe('Engineering Planning v2: plain language, silent capture, milestones, P
           doneWhen: '点击里程碑卡片可直接过渡到档案视图，返回时明确高亮原卡片。',
           items: ['A-04'],
         },
+        entry.versions[0].goals![1],
       ],
     } as DesignEntry['versions'][number]);
 
@@ -476,15 +563,19 @@ describe('Engineering Planning v2: plain language, silent capture, milestones, P
     expect('milestones' in v42.result && 'decisions' in v42.result).toBe(true);
     if ('milestones' in v42.result && 'decisions' in v42.result) {
       expect(v42.result.milestones[0].status).toBe('created');
-      expect(v42.result.decisions.some(d => d.sourceRef === 'design:DSN-0E5D8912:v42:goal:G-01' && d.status === 'created')).toBe(true);
+      expect(v42.result.decisions.some(d => d.sourceRef.startsWith('design:DSN-0E5D8912:goal:G-01:') && d.status === 'created')).toBe(true);
+      expect(v42.result.decisions.some(d => d.sourceRef.startsWith('design:DSN-0E5D8912:goal:G-02:') && d.status === 'existing')).toBe(true);
     }
     if ('milestones' in v42Repeat.result && 'decisions' in v42Repeat.result) {
       expect(v42Repeat.result.milestones.every(m => m.status === 'existing')).toBe(true);
       expect(v42Repeat.result.decisions.every(d => d.status === 'existing')).toBe(true);
     }
 
-    const history = await service.decisionHistory(projectId, humanWriter);
+    history = await service.decisionHistory(projectId, humanWriter);
     expect(history.milestones).toHaveLength(2);
+    const v42Ms = history.milestones?.find(m => m.title.includes('V42'));
+    expect(v42Ms?.status).toBe('active');
+    expect(v42Ms?.reachedAt).toBeUndefined();
     expect(history.decisions.some(d => d.title.includes('首屏增加里程碑航标带'))).toBe(true);
   });
 });

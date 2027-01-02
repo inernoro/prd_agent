@@ -139,6 +139,7 @@ export class EngineeringPlanningService {
     defaultBranchFor?: (projectId: string) => string | null | undefined; fileAnchorProbe?: PlanningFileAnchorProbe;
   }, private readonly designLinksFor?: (projectId: string) => Promise<PlanningDesignLink[]>, private readonly extras?: {
     branchesFor?: (projectId: string) => PlanningProjectBranch[] | Promise<PlanningProjectBranch[]>;
+    defaultGitBranchFor?: (projectId: string) => string | null | undefined;
     designEntryFor?: (projectId: string, designId: string) => Promise<DesignEntry | undefined>;
     publicOrigin?: () => string | undefined;
   }) {}
@@ -307,15 +308,41 @@ export class EngineeringPlanningService {
         if (!pullRequests.length) return state;
       }
       const promotedDecisions = [];
-      const defaultBranch = this.github?.defaultBranchFor?.(projectId);
-      const mergedBranches = new Map<string, string>();
+      const nowIso = this.now().toISOString();
+      const rawDefault = this.github?.defaultBranchFor?.(projectId)?.trim() || undefined;
+      const projectBranches = this.extras?.branchesFor ? await this.extras.branchesFor(projectId) : [];
+      const defaultBranch = this.extras?.defaultGitBranchFor?.(projectId)?.trim()
+        || projectBranches.find(b => b.isDefault)?.branch
+        || (rawDefault ? projectBranches.find(b => b.id === rawDefault || b.branch === rawDefault)?.branch : undefined)
+        || rawDefault;
+      const allPullRequests = new Map(state.pullRequests);
       for (const pr of pullRequests) {
-        if (pr.state === 'merged' && pr.headBranch && (!defaultBranch || !pr.baseRef || pr.baseRef === defaultBranch)) {
-          mergedBranches.set(pr.headBranch, pr.mergedAt ?? this.now().toISOString());
+        allPullRequests.set(planningPullRequestKey(pr.repository, pr.number), pr);
+      }
+      const mergedByBase = new Map<string, Array<{ headBranch: string; mergedAt: string }>>();
+      for (const pr of allPullRequests.values()) {
+        if (pr.state !== 'merged' || !pr.headBranch || !pr.baseRef) continue;
+        const list = mergedByBase.get(pr.baseRef) ?? [];
+        list.push({ headBranch: pr.headBranch, mergedAt: pr.mergedAt ?? nowIso });
+        mergedByBase.set(pr.baseRef, list);
+      }
+      const trunkBases = defaultBranch ? [defaultBranch] : ['main', 'master'];
+      const trunkSet = new Set(trunkBases);
+      const mergedBranches = new Map<string, string>();
+      const frontier: Array<{ branch: string; landedAt?: string }> = trunkBases.map(branch => ({ branch }));
+      while (frontier.length > 0) {
+        const current = frontier.shift()!;
+        for (const edge of mergedByBase.get(current.branch) ?? []) {
+          if (trunkSet.has(edge.headBranch) || edge.headBranch === current.branch) continue;
+          if (current.landedAt && edge.mergedAt > current.landedAt) continue;
+          const landedAt = current.landedAt ?? edge.mergedAt;
+          const prev = mergedBranches.get(edge.headBranch);
+          if (prev && landedAt <= prev) continue;
+          mergedBranches.set(edge.headBranch, landedAt);
+          frontier.push({ branch: edge.headBranch, landedAt });
         }
       }
       if (mergedBranches.size > 0) {
-        const nowIso = this.now().toISOString();
         for (const decision of state.decisions.values()) {
           if (decision.track === 'branch' && decision.branch && mergedBranches.has(decision.branch)) {
             promotedDecisions.push({

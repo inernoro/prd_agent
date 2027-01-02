@@ -6783,6 +6783,7 @@ export function createServer(deps: ServerDeps): express.Express {
     }),
   }, projectId => designWorkspace.planningLinks(projectId), {
     branchesFor: (projectId) => {
+      const gitDefault = deps.stateService.getProject(projectId)?.gitDefaultBranch?.trim();
       const defaultBranch = deps.stateService.getDefaultBranchFor(projectId);
       return deps.stateService.getBranchesForProject(projectId)
         .filter(b => !b.mirror && !b.deleting && !b.archive)
@@ -6791,9 +6792,18 @@ export function createServer(deps: ServerDeps): express.Express {
           branch: b.branch,
           label: (b.notes && b.notes.trim()) || b.branch,
           status: b.status,
-          isDefault: b.branch === defaultBranch || b.id === defaultBranch,
+          isDefault: Boolean((gitDefault && b.branch === gitDefault) || b.branch === defaultBranch || b.id === defaultBranch),
           updatedAt: b.lastAccessedAt || b.createdAt,
         }));
+    },
+    defaultGitBranchFor: (projectId) => {
+      const project = deps.stateService.getProject(projectId);
+      if (project?.gitDefaultBranch?.trim()) return project.gitDefaultBranch.trim();
+      const defaultIdOrName = deps.stateService.getDefaultBranchFor(projectId);
+      if (!defaultIdOrName) return undefined;
+      const matched = deps.stateService.getBranchesForProject(projectId)
+        .find(b => b.id === defaultIdOrName || b.branch === defaultIdOrName);
+      return matched?.branch ?? defaultIdOrName;
     },
     designEntryFor: (projectId, designId) => designWorkspace.planningDesignEntry(projectId, designId),
     publicOrigin: () => deps.config.publicBaseUrl || process.env.CDS_PUBLIC_BASE_URL || undefined,

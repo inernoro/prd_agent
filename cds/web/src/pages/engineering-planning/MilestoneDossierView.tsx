@@ -155,14 +155,15 @@ export function MilestoneDossierView({
       seen.add(slug);
       const archived = mergedMap.get(slug);
       const info = projectMap.get(slug);
+      const archivedTitle = archived?.title && archived.title !== slug ? archived.title : undefined;
       const decCount = archived?.decCount
         ?? milestoneDecisions.filter(d => d.branch === slug || d.mergedFromBranch === slug).length;
       rows.push({
         slug,
-        title: archived?.title || info?.label || slug,
+        title: archivedTitle || info?.label || archived?.title || slug,
         merged: Boolean(archived) || isReached,
-        owner: archived?.owner || info?.owner,
-        agent: archived?.agent || info?.agent,
+        owner: info?.owner || archived?.owner,
+        agent: info?.agent || archived?.agent,
         decCount,
       });
     }

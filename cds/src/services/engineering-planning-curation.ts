@@ -4,6 +4,7 @@
  * 所有产出条目一律显式标记 captureOrigin: 'curated' 与 provenance.level: 'backfilled'，
  * 让界面清楚区分「历史整理」与「开发中自然沉淀」，避免首屏被历史记录淹没。
  */
+import { createHash } from 'node:crypto';
 import type { DesignEntry } from '../shared/design-workspace.js';
 import type {
   DecisionCategory,
@@ -65,7 +66,7 @@ function dayFromIso(iso: string | undefined): string | undefined {
 
 /**
  * 从真实 DesignEntry 提取高价值、去噪后的历史里程碑与关键决策。
- * 只提炼明确的目标与已形成讨论/结论的关键线程，不把全部 200+ 琐碎发言机械灌入。
+ * 只提炼明确的目标与已定案关闭的反馈线程，不把进行中讨论或全部琐碎发言机械灌入。
  */
 export function extractCuratedPlanningFromDesign(
   entry: DesignEntry,
@@ -84,9 +85,10 @@ export function extractCuratedPlanningFromDesign(
   const decisions: CuratedDecisionInput[] = [];
   const seenTitles = new Set<string>();
 
-  // 1. 为该设计稿建立一个汇总里程碑（记录从 V1 到最新版的演进锚点，避免把每个小目标拆成 20 个碎片里程碑）
+  // 1. 为该设计稿建立一个汇总里程碑（仅当被整理的最新版本本身已定稿时标记 reached）
   const latestDate = dayFromIso(latest?.createdAt) ?? dayFromIso(entry.versions[0]?.createdAt);
   const goalCount = latest?.goals?.length ?? 0;
+  const isLatestFrozen = entry.frozen === latestVersion;
   const latestMilestoneRef = `design:${entry.id}:v${latestVersion}`;
   milestones.push({
     source: { type: 'import', ref: latestMilestoneRef, url: designLogUrl },
@@ -96,26 +98,27 @@ export function extractCuratedPlanningFromDesign(
         ? `从 ${entry.id}（共 ${entry.versions.length} 版、${goalCount} 项产品目标）整理归集的历史阶段里程碑。`
         : `从 ${entry.id}（共 ${entry.versions.length} 版）整理归集的历史阶段里程碑。`,
       targetDate: latestDate,
-      status: entry.frozen ? 'reached' : 'active',
-      reachedAt: entry.frozen ? latestDate : undefined,
+      status: isLatestFrozen ? 'reached' : 'active',
+      reachedAt: isLatestFrozen ? latestDate : undefined,
       branchIds: [],
       owners: [{ name: latest?.publisher?.label || '设计协作组', role: '历史整理来源' }],
       captureOrigin: 'curated',
     },
   });
 
-  // 2. 从最新版的明确目标（goals）提炼代表性产品/视觉/技术决策（保留原目标与达成标准）
+  // 2. 从最新版的明确目标（goals）提炼代表性产品/视觉/技术决策（按内容摘要去重，未变更目标不重复导入，改动目标自动保留新版）
   for (const goal of (latest?.goals ?? []).slice(0, 12)) {
     const clean = cleanPlainHeadline(goal.goal);
     const title = conciseSentence(clean.headline, 110);
     if (!title || seenTitles.has(title)) continue;
     seenTitles.add(title);
     const doneWhen = conciseSentence(goal.doneWhen, 260);
+    const goalDigest = createHash('sha256').update(`${title}\n${doneWhen}`).digest('hex').slice(0, 8);
     const category = inferCategory(`${title} ${doneWhen}`);
     decisions.push({
       source: {
         type: 'import',
-        ref: `design:${entry.id}:v${latestVersion}:goal:${goal.id}`,
+        ref: `design:${entry.id}:goal:${goal.id}:${goalDigest}`,
         url: designLogUrl,
       },
       draft: {
@@ -146,9 +149,9 @@ export function extractCuratedPlanningFromDesign(
     });
   }
 
-  // 3. 从已有结论或有实质变更记录的反馈线程提炼历史取舍（限制上限防止淹没）
+  // 3. 仅从已明确完结/确认（closed 或 stage === 'done'）的反馈线程提炼历史取舍，未定案讨论不入决策库
   const meaningfulThreads = (entry.feedback ?? [])
-    .filter(thread => thread.status === 'closed' || thread.status === 'responded' || (thread.replies?.length ?? 0) > 0)
+    .filter(thread => thread.status === 'closed' || thread.stage === 'done')
     .slice(0, 10);
 
   for (const thread of meaningfulThreads) {
@@ -157,10 +160,11 @@ export function extractCuratedPlanningFromDesign(
     if (!title || seenTitles.has(title)) continue;
     seenTitles.add(title);
     const bodySummary = conciseSentence(thread.body, 220);
+    const confirmTransition = thread.transitions?.slice().reverse().find(item => item.action === 'confirm');
     const lastReply = thread.replies?.at(-1);
-    const replySummary = conciseSentence(lastReply?.body, 220);
-    const occurredOn = dayFromIso(lastReply?.at || thread.createdAt) ?? latestDate;
-    const category = inferCategory(`${title} ${bodySummary} ${replySummary}`);
+    const conclusionSummary = conciseSentence(confirmTransition?.body || lastReply?.body, 220);
+    const occurredOn = dayFromIso(confirmTransition?.at || lastReply?.at || thread.stageAt || thread.createdAt) ?? latestDate;
+    const category = inferCategory(`${title} ${bodySummary} ${conclusionSummary}`);
 
     decisions.push({
       source: {
@@ -170,16 +174,16 @@ export function extractCuratedPlanningFromDesign(
       },
       draft: {
         title,
-        summary: replySummary || bodySummary || `记录自 ${entry.id} V${thread.version} 讨论线程。`,
-        rationale: bodySummary || `针对 V${thread.version} 反馈形成明确处理结论。`,
+        summary: conclusionSummary || bodySummary || `记录自 ${entry.id} V${thread.version} 已确认讨论线程。`,
+        rationale: bodySummary || `针对 V${thread.version} 反馈形成明确确认结论。`,
         category,
         track: 'main',
         branch: 'main',
         branchTitle: `${designTitle} · V${thread.version}`,
-        owner: thread.author?.label || '项目成员',
+        owner: confirmTransition?.author?.label || thread.author?.label || '项目成员',
         agent: lastReply?.author?.kind === 'agent' ? lastReply.author.label : '设计协作整理',
         humanQuote: bodySummary ? `“${conciseSentence(bodySummary, 88)}”` : undefined,
-        tradeoff: replySummary ? conciseSentence(replySummary, 90) : '以实际版本验证记录为准。',
+        tradeoff: conclusionSummary ? conciseSentence(conclusionSummary, 90) : '以实际版本验证记录为准。',
         revisitWhen: '原讨论涉及的交互约束或页面结构发生变化时复核。',
         engScope: `${entry.id} V${thread.version} · 线程 ${thread.id}${clean.metaTags.length ? ` · ${clean.metaTags.join(' ')}` : ''}`,
         captureOrigin: 'curated',
@@ -187,8 +191,8 @@ export function extractCuratedPlanningFromDesign(
           level: 'backfilled',
           url: designLogUrl,
           occurredOn,
-          decidedBy: thread.author?.label || '项目成员',
-          basis: `从设计稿 ${entry.id} V${thread.version} 记录页整理归集。`,
+          decidedBy: confirmTransition?.author?.label || thread.author?.label || '项目成员',
+          basis: `从设计稿 ${entry.id} V${thread.version} 已确认记录整理归集。`,
         },
         aliases: [entry.id, `V${thread.version}`],
       },
