@@ -95,7 +95,7 @@ test('SmartDeleteDialog 线路/模型删除预检、一键解绑、硬阻断保�
     await render('admin');
     assert.ok(buttons('清理已停用 (2)').length > 0, '工具栏应展示清理已停用入口及数量');
 
-    await click(buttons('查看')[0]);
+    await click(document.querySelector('[data-a3="logical-model-row"]'));
     // 徽章语义色验证：主=is-ok（绿），已停用=is-muted（弱灰）
     assert.ok(row('official-enabled').querySelector('.a3-tag.is-ok'), '主线路应使用绿底 is-ok');
     assert.ok(row('legacy-disabled').querySelector('.a3-tag.is-muted'), '已停用线路应使用弱灰 is-muted');
@@ -126,8 +126,8 @@ test('SmartDeleteDialog 线路/模型删除预检、一键解绑、硬阻断保�
     assert.match(document.body.textContent, /最新上游发现/);
     assert.match(document.body.textContent, /查看并一键同步/);
 
-    // 5) 只读角色不可见删除按钮
-    fixture.role = 'viewer'; await render('viewer'); await click(buttons('查看')[0]);
+    // 5) 只读角色不可见删除按钮（整行点击打开详情抽屉）
+    fixture.role = 'viewer'; await render('viewer'); await click(document.querySelector('[data-a3="logical-model-row"]'));
     assert.equal(buttons('删除线路').length, 0, '只读角色不可见写操作');
 
     // 6) 批量删除仍保留服务端预检与保护

@@ -1018,10 +1018,10 @@ export function ExchangesPage() {
             <table className="a3-table is-tall">
               <colgroup>
                 <col style={{ width: '28%' }} />
-                <col className="a3-col-ex-target" style={{ width: '24%' }} />
-                <col style={{ width: '20%' }} />
+                <col className="a3-col-ex-target" style={{ width: '28%' }} />
+                <col style={{ width: '22%' }} />
                 <col style={{ width: '10%' }} />
-                <col style={{ width: 210 }} />
+                <col style={{ width: 132 }} />
               </colgroup>
               <thead>
                 <tr>
@@ -1144,16 +1144,9 @@ export function ExchangesPage() {
                               </button>
                               <button
                                 type="button"
-                                className="a3-btn is-ghost is-sm"
-                                disabled={blocked}
-                                onClick={() => openEdit(item)}
-                              >
-                                编辑映射
-                              </button>
-                              <button
-                                type="button"
                                 className="a3-iconbtn is-sm"
                                 aria-label="更多操作"
+                                data-a3="exchange-more"
                                 onClick={(e) => setMenu({ el: e.currentTarget, item })}
                               >
                                 <MoreHorizontal className="a3-ic-sm" />

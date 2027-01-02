@@ -7120,7 +7120,7 @@ a:focus-visible {
 
 .lg-caller-row-hover-act {
   display: inline-flex;
-  opacity: 0;
+  opacity: 0.62;
   transition: opacity 0.12s ease;
 }
 

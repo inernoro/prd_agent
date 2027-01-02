@@ -161,8 +161,13 @@ test('真实表单从网关用途目录创建TTS、绑定已有Exchange并编辑
     const routeAction = (provider, text) => [...routeCard(provider).querySelectorAll('button')].find(element => element.textContent.trim() === text);
     const clickRoute = async (provider, text) => { const element = routeAction(provider, text); assert.ok(element); await act(async () => element.click()); };
     const roleLabel = provider => routeCard(provider).querySelector('.lg-collection-route-heading').textContent;
+    const openFirstRow = async () => {
+      const rowEl = document.querySelector('[data-a3="logical-model-row"]');
+      assert.ok(rowEl, '缺少公开模型行');
+      await act(async () => rowEl.click());
+    };
     await render('queue');
-    await click('查看');
+    await openFirstRow();
     assert.match(roleLabel('APIyi'), /主$/);
     assert.match(roleLabel('OpenAI'), /备$/);
     await click('添加上游');
@@ -199,7 +204,7 @@ test('真实表单从网关用途目录创建TTS、绑定已有Exchange并编辑
     assert.match(roleLabel('第三官网'), /主$/);
     fixture.items[0].offerings = fixture.items[0].offerings.map(offering => offering.id === 'backup' ? { ...offering, healthStatus: 2 } : offering);
     await render('recover');
-    await click('查看');
+    await openFirstRow();
     reads = fixture.reads;
     await clickRoute('OpenAI', '手动恢复');
     assert.equal(fixture.reads, ++reads);
@@ -213,7 +218,7 @@ test('真实表单从网关用途目录创建TTS、绑定已有Exchange并编辑
     assert.equal(document.body.textContent.includes('最新线路状态未读取成功'), false);
     fixture.platformsAvailable = false;
     await render('platform-name-unavailable');
-    await click('查看');
+    await openFirstRow();
     await click('添加上游');
     const fallbackOptions = [...field('上游及实际型号', 'select').options];
     assert.ok(fallbackOptions.some(option => option.value === 'physical-0' && option.textContent.includes('apiyi-pr')));

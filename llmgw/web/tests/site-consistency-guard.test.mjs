@@ -94,3 +94,15 @@ test('Wave 2D 细节收口守卫：概览中文时间段、MCP 去重令牌、�
     assert.equal(strayWeightRe.test(read(rel)), false, `${rel} 不得存在 450/560/620/650/700/750 散乱字重`);
   }
 });
+
+test('消灭右侧隐形空列守卫：公开模型/转接上游/A3/调用方不得在表末留大块 opacity:0 空白带', () => {
+  const lmCss = read('src/pages/LogicalModelsPage.css');
+  assert.equal(lmCss.includes('244px'), false, 'LogicalModelsPage.css 不得再预留 244px 宽隐形操作列');
+  assert.equal(/\.lg-logical-model-actions\s*\{[^}]*opacity:\s*0\s*;/.test(lmCss), false, 'LogicalModelsPage 行操作列不得写死 opacity: 0');
+
+  const a3Css = read('src/components/a3/a3.css');
+  assert.equal(/\.a3-acts\s*>\s*span\s*\{[^}]*opacity:\s*0\s*;/.test(a3Css), false, 'a3.css .a3-acts > span 不得写死 opacity: 0 造成列表右侧空白带');
+
+  const themeCss = read('src/theme.css');
+  assert.equal(/\.lg-caller-row-hover-act\s*\{[^}]*opacity:\s*0\s*;/.test(themeCss), false, 'theme.css .lg-caller-row-hover-act 不得写死 opacity: 0');
+});

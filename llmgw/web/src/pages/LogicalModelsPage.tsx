@@ -68,8 +68,9 @@ import { FlatPoolWorkbench, formatStrategyLabel } from '@/components/a3/FlatPool
 import { BatchReplaceUpstreamPanel } from '@/components/a3/BatchReplaceUpstreamPanel';
 import { ModelContractSnippetPanel } from '@/components/a3/ModelContractSnippetPanel';
 import { CleanupDisabledDialog, PinnedSyncDialog, SmartDeleteDialog } from '@/components/a3/SmartDeleteDialog';
+import { Menu } from '@/components/a3/kit';
 import { formatRelativeTimeZh, previewCleanupDisabled, previewPinnedModelSync, resolveRouteBadgeClass, type PinnedSyncPreview } from '@/lib/lifecycleApi';
-import { Loader2, Sparkles, Trash2 } from 'lucide-react';
+import { Eye, Link2, Loader2, MoreHorizontal, Play, Sparkles, Trash2 } from 'lucide-react';
 
 const inputStyle: React.CSSProperties = {
   ...FIELD_INPUT,
@@ -103,6 +104,7 @@ export function LogicalModelsPage() {
   const [modelTypes, setModelTypes] = useState<ExchangeOptionItem[]>(() => cachedLm?.modelTypes ?? []);
   const [modelTypesError, setModelTypesError] = useState<string | null>(null);
   const [revalidating, setRevalidating] = useState(false);
+  const [rowMenu, setRowMenu] = useState<{ el: HTMLElement; item: LogicalModelItem } | null>(null);
   // 近 30 天用量：列表那条趋势线与花费列的唯一数据源。拉不到就整列不渲染，
   // 不画一条假的平滑曲线——「没数据」和「用量平稳」是两件事，画成一样会误导。
   const [usage, setUsage] = useState<Map<string, LogicalModelUsageItem> | null>(
@@ -926,12 +928,16 @@ export function LogicalModelsPage() {
               pageSize={20}
               initialFilter="enabled"
               toolbarActions={canWrite && !taskCaller ? <>
-                <Button size="sm" variant="ghost" onClick={() => setCleanupOpen(true)}>
-                  <Trash2 size={13} />
+                <button type="button" className="a3-btn is-sm" onClick={() => setReplaceOpen((open) => !open)}>
+                  {replaceOpen ? '收起替换' : '一键替换'}
+                </button>
+                <button type="button" className="a3-btn is-sm" onClick={() => setCleanupOpen(true)}>
+                  <Trash2 size={13} aria-hidden="true" />
                   {disabledOfferingCount > 0 ? `清理已停用 (${disabledOfferingCount})` : '清理已停用'}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => setReplaceOpen((open) => !open)}>{replaceOpen ? '收起替换' : '一键替换'}</Button>
-                <Button size="sm" variant="ghost" onClick={() => setSelectedIds(new Set(items.filter(item => !item.enabled).map(item => item.id)))}>选择已停用</Button>
+                </button>
+                <button type="button" className="a3-btn is-sm is-ghost" onClick={() => setSelectedIds(new Set(items.filter(item => !item.enabled).map(item => item.id)))}>
+                  选择已停用
+                </button>
               </> : null}
               afterToolbar={<>
                 <div className="lg-lm-tier-bar" role="region" aria-label="模型分层筛选">
@@ -1017,14 +1023,13 @@ export function LogicalModelsPage() {
               <span style={COL_CAP}>模型</span>
               <span style={COL_CAP}>对照上游与单价</span>
               <span className="lg-lm-usage-col" style={COL_CAP}>近 30 天 Gateway 估算</span>
-              <span style={COL_CAP}>状态</span>
+              <span className="lg-lm-status-col" style={COL_CAP}>状态</span>
               <span />
             </div>
 
             {pageItems.map((item) => {
               const routes = describeRoutes(item, models);
               const stat = usage?.get(item.publicId) ?? null;
-              const open = expanded === item.id;
               const health = summarizeHealth(item, routes);
               const tier = resolveCatalogTier(item);
               const primaryUpstream = item.primaryUpstreamModel || routes[0]?.upstreamModelId || routes[0]?.label || null;
@@ -1096,7 +1101,7 @@ export function LogicalModelsPage() {
                     </span>
 
                     <span className="lg-lm-usage-cell" aria-label="近 30 天用量">
-                      <span className="lg-logical-model-field-label">近 30 天用量</span>
+                      <span className="lg-logical-model-field-label">30 天用量</span>
                       {stat ? (
                         <>
                           <UsageSparkline width={54} height={22} values={stat.dailyCalls} title={`近 30 天 ${stat.totalCalls} 次调用`} />
@@ -1131,13 +1136,20 @@ export function LogicalModelsPage() {
 
                     <span
                       className="lg-logical-model-actions"
-                      style={{ display: 'flex', alignItems: 'center', gap: GAP.tight, justifyContent: 'flex-end', flexWrap: 'wrap' }}
+                      style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}
                       onClick={(event) => event.stopPropagation()}
                     >
-                      {/* 整行可直接点击打开右侧滑出抽屉，快捷按钮仅在悬停/聚焦时显露，与调用方/接入密钥/上游模型完全统一。 */}
-                      <Button size="sm" variant="ghost" aria-expanded={open} onClick={openModelRow}>
-                        <span style={{ whiteSpace: 'nowrap' }}>查看</span>
-                      </Button>{canWrite ? <><Button size="sm" variant="ghost" onClick={() => { openDetail(item.id, 'routes'); openNewOffering(item.id); }}>绑定上游</Button><Button size="sm" variant="ghost" disabled={!item.offerings.some(offering => offering.enabled)} onClick={() => { openDetail(item.id, 'routes'); setOfferingFor(null); setEditingOfferingId(null); setTestingOfferingId(item.offerings.find(offering => offering.enabled)?.id || null); }}>测试</Button><Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => void removeLogical(item)}>删除</Button></> : null}
+                      {/* 整行点击直接滑出右侧详情抽屉；行末仅保留 44px 常驻柔和「…」菜单，彻底消除 244px 右侧空白带。 */}
+                      <button
+                        type="button"
+                        className="a3-iconbtn is-sm"
+                        data-a3="logical-model-more"
+                        aria-label={`更多操作：${item.name}`}
+                        aria-expanded={rowMenu?.item.id === item.id}
+                        onClick={(event) => setRowMenu({ el: event.currentTarget, item })}
+                      >
+                        <MoreHorizontal className="a3-ic-sm" aria-hidden="true" />
+                      </button>
                     </span>
                   </div>
 
@@ -1155,6 +1167,63 @@ export function LogicalModelsPage() {
         ) : null}
 
       </PageBody>
+
+      {rowMenu ? (
+        <Menu anchor={rowMenu.el} onClose={() => setRowMenu(null)}>
+          <button
+            type="button"
+            onClick={() => {
+              const target = rowMenu.item;
+              setRowMenu(null);
+              openDetail(target.id, 'routes');
+            }}
+          >
+            <Eye className="a3-ic-sm" />查看
+          </button>
+          {canWrite ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = rowMenu.item;
+                  setRowMenu(null);
+                  openDetail(target.id, 'routes');
+                  openNewOffering(target.id);
+                }}
+              >
+                <Link2 className="a3-ic-sm" />绑定上游
+              </button>
+              <button
+                type="button"
+                disabled={!rowMenu.item.offerings.some((offering) => offering.enabled)}
+                onClick={() => {
+                  const target = rowMenu.item;
+                  setRowMenu(null);
+                  openDetail(target.id, 'routes');
+                  setOfferingFor(null);
+                  setEditingOfferingId(null);
+                  setTestingOfferingId(target.offerings.find((offering) => offering.enabled)?.id || null);
+                }}
+              >
+                <Play className="a3-ic-sm" />测试
+              </button>
+              <hr />
+              <button
+                type="button"
+                className="is-danger"
+                disabled={busy !== null}
+                onClick={() => {
+                  const target = rowMenu.item;
+                  setRowMenu(null);
+                  void removeLogical(target);
+                }}
+              >
+                <Trash2 className="a3-ic-sm" />删除
+              </button>
+            </>
+          ) : null}
+        </Menu>
+      ) : null}
 
       {smartDeleteTarget ? (
         <SmartDeleteDialog

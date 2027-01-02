@@ -69,7 +69,7 @@ test('稳定模型升级页签按真实状态保存策略、验证、采用与�
   const click = async text => { assert.ok(button(text), `缺少按钮：${text}`); await act(async () => button(text).click()); };
   const fill = async (element, value) => { assert.ok(element); await act(async () => { const proto = element.tagName === 'SELECT' ? dom.window.HTMLSelectElement.prototype : element.tagName === 'TEXTAREA' ? dom.window.HTMLTextAreaElement.prototype : dom.window.HTMLInputElement.prototype; Object.getOwnPropertyDescriptor(proto, 'value').set.call(element, value); element.dispatchEvent(new dom.window.Event(element.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); }); };
   const tick = async delay => { const timer = [...timers.values()].find(item => item.delay === delay); assert.ok(timer, `缺少${delay}ms状态轮询`); await act(async () => timer.callback()); };
-  const openPolicy = async () => { await click('查看'); await click('升级策略'); };
+  const openPolicy = async () => { const rowEl = document.querySelector('[data-a3="logical-model-row"]'); assert.ok(rowEl, '缺少公开模型行'); await act(async () => rowEl.click()); await click('升级策略'); };
   try {
     const { LogicalModelsPage } = await server.ssrLoadModule('/src/pages/LogicalModelsPage.tsx');
     root = createRoot(document.getElementById('root'));
@@ -193,8 +193,8 @@ test('稳定模型升级页签按真实状态保存策略、验证、采用与�
     await tick(15000);
     assert.equal(fixture.logicalReads, readsAfterScheduledUpgrade, '同一当前版本不能重复触发父页刷新');
     await mount('fixed');
-    const viewButtons = [...document.querySelectorAll('button')].filter(element => element.textContent.trim() === '查看');
-    await act(async () => viewButtons[1].click());
+    const rows = [...document.querySelectorAll('[data-a3="logical-model-row"]')];
+    await act(async () => rows[1].click());
     assert.equal(button('升级策略'), undefined, '固定版本不开放升级策略入口');
     await click('新建模型');
     assert.equal(document.querySelector('[aria-label="模型身份"]').value, 'fixed', '新模型默认保持固定版本语义');

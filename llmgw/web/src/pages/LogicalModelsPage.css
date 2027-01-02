@@ -6,7 +6,7 @@
 }
 
 .lg-logical-model-grid {
-  grid-template-columns: minmax(204px, 2.5fr) minmax(180px, 2.2fr) minmax(128px, 1.25fr) minmax(76px, 0.8fr) 244px;
+  grid-template-columns: minmax(240px, 2.8fr) minmax(220px, 2.4fr) minmax(140px, 1.3fr) minmax(90px, 0.85fr) 44px;
 }
 
 .lg-logical-model-row {
@@ -25,7 +25,7 @@
 
 @container (width > 640px) {
   .lg-logical-model-row .lg-logical-model-actions {
-    opacity: 0;
+    opacity: 0.62;
     transition: opacity 0.12s ease;
   }
 
@@ -33,6 +33,12 @@
   .lg-logical-model-row:focus-within .lg-logical-model-actions,
   .lg-logical-model-row.is-open .lg-logical-model-actions {
     opacity: 1;
+  }
+
+  .lg-lm-status-col,
+  .lg-lm-status-cell {
+    justify-content: flex-end;
+    text-align: right;
   }
 }
 
@@ -85,11 +91,10 @@
   }
 }
 
-/* 笔记本中宽档（820px < width <= 960px，如 1120px 窗口展开侧栏）：隐藏装饰迷你图、压缩操作按钮内边距，
-   固定 176px 操作列轨道（与空表头对齐且下限总宽 770px <= 800px，预留 20px 经典滚动条余量、绝不压盖状态列）。 */
+/* 笔记本中宽档（820px < width <= 960px）：隐藏装饰迷你图，保持 44px 紧凑更多菜单列。 */
 @container (width > 820px) and (width <= 960px) {
   .lg-logical-model-grid {
-    grid-template-columns: minmax(224px, 2.8fr) minmax(160px, 2.0fr) minmax(100px, 1.0fr) minmax(58px, 0.65fr) 176px;
+    grid-template-columns: minmax(224px, 2.8fr) minmax(180px, 2.2fr) minmax(112px, 1.1fr) minmax(72px, 0.75fr) 44px;
     gap: 8px !important;
   }
 
@@ -121,11 +126,10 @@
   }
 }
 
-/* 分屏窄桌面档（640px < width <= 820px，如 900px 窗口展开侧栏）：隐藏次级 30 天用量列，
-   固定 176px 操作列轨道（下限总宽 596px <= 620px，预留 20px 经典滚动条余量），表头与数据列严格对齐、按钮不压盖状态列。 */
+/* 分屏窄桌面档（640px < width <= 820px）：隐藏次级 30 天用量列，保持 44px 紧凑更多菜单列。 */
 @container (width > 640px) and (width <= 820px) {
   .lg-logical-model-grid {
-    grid-template-columns: minmax(180px, 2.6fr) minmax(140px, 1.9fr) minmax(56px, 0.65fr) 176px;
+    grid-template-columns: minmax(190px, 2.7fr) minmax(160px, 2.1fr) minmax(68px, 0.75fr) 44px;
     gap: 8px !important;
   }
 
@@ -200,8 +204,8 @@
 .lg-lm-tier-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: flex-start;
+  gap: 12px;
   flex-wrap: wrap;
   padding: 8px 0;
   border-bottom: 1px solid var(--border-subtle);

@@ -238,8 +238,10 @@ test('公开模型分层页签、对照展示、人民币用量、调用契约�
     assert.match(bodyText(), /GPT-6\.3 Astra/);
     await clickButton('全部 3');
 
-    // 3. 调用契约详情页签
-    await clickButton('查看');
+    // 3. 调用契约详情页签（整行点击打开抽屉）
+    const firstRow = document.querySelector('[data-a3="logical-model-row"]');
+    assert.ok(firstRow, '缺少公开模型行');
+    await act(async () => firstRow.click());
     await clickButton('调用契约');
     const contractPanel = document.querySelector('[data-testid="model-contract-panel"]');
     assert.ok(contractPanel, '应展示调用契约面板');
@@ -415,8 +417,8 @@ test('公开模型分层页签、对照展示、人民币用量、调用契约�
     assert.match(collCss, /@media \(min-width: 861px\) and \(max-width: 1450px\)/);
     assert.match(css, /@container \(width > 820px\) and \(width <= 960px\)/);
     assert.match(css, /@container \(width > 640px\) and \(width <= 820px\)/);
-    assert.match(css, /minmax\(76px,\s*0\.8fr\)\s+244px;/);
-    assert.match(css, /minmax\(58px,\s*0\.65fr\)\s+176px;/);
+    assert.match(css, /minmax\(90px,\s*0\.85fr\)\s+44px;/);
+    assert.match(css, /minmax\(72px,\s*0\.75fr\)\s+44px;/);
   } finally {
     if (root) await act(async () => root.unmount());
     await server.close();

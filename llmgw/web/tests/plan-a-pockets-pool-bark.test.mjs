@@ -299,9 +299,9 @@ test('方案A前端闭环：三口袋组抽屉、扁平四策略模型池、调�
         ),
       );
     });
-    const viewBtn = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === '查看' || b.textContent.trim() === '收起');
-    if (viewBtn && viewBtn.textContent.trim() === '查看') {
-      await act(async () => viewBtn.click());
+    const firstRow = document.querySelector('[data-a3="logical-model-row"]');
+    if (firstRow && !document.querySelector('[data-testid="flat-pool-workbench"]')) {
+      await act(async () => firstRow.click());
     }
     assert.ok(document.querySelector('[data-testid="flat-pool-workbench"]'), '展开模型池应显示扁平模型池工作台');
 

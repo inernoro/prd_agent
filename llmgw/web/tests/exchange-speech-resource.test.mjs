@@ -52,12 +52,18 @@ test('豆包语音资源可编辑读回，并发冲突保留输入且不回传�
     assert.ok(button, `缺少按钮 ${text}`);
     await act(async () => button.click());
   };
+  const openEditFromMenu = async () => {
+    const more = document.querySelector('[data-a3="exchange-more"]');
+    assert.ok(more, '缺少更多操作按钮');
+    await act(async () => more.click());
+    await click('编辑映射');
+  };
   const resource = () => document.querySelector('input[placeholder="填写账号实际开通的语音资源"]');
   try {
     const { ExchangesPage } = await server.ssrLoadModule('/src/pages/ExchangesPage.tsx');
     root = createRoot(document.getElementById('root'));
     await act(async () => root.render(React.createElement(globalThis.__speechExchangeRouter.MemoryRouter, {}, React.createElement(ExchangesPage))));
-    await click('编辑映射');
+    await openEditFromMenu();
     assert.equal(resource().value, 'seed-tts-2.0');
     await act(async () => {
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(resource(), 'seed-tts-1.0');
@@ -72,7 +78,7 @@ test('豆包语音资源可编辑读回，并发冲突保留输入且不回传�
     assert.equal(Object.hasOwn(fixture.calls[0].draft, 'apiKey'), false);
     fixture.conflict = false;
     await click('保存修改');
-    await click('编辑映射');
+    await openEditFromMenu();
     assert.equal(resource().value, 'seed-tts-1.0');
     assert.match(document.body.textContent, /正在编辑版本 8/);
   } finally {
