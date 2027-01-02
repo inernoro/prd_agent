@@ -14,6 +14,8 @@ class SameSite(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args):
         return None
 client = urllib.request.build_opener(SameSite)
+# Use the same public request profile as cdscli before it is installed.
+client.addheaders = [('User-Agent', 'curl/8.5.0')]
 def download(path):
     with client.open(site + path, timeout=60) as response:
         return response.read(32 * 1024 * 1024)

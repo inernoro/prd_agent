@@ -148,7 +148,23 @@ describe('Agent Keys (project-scoped)', () => {
     const remote = (owner: string) => `git@github.com:${owner}/workspace.git`;
     await run('git', ['remote', 'add', 'origin', remote('another-org')]);
     const install = () => run('sh', ['-c', cloudInstallTemplate(origin)]);
-    await install();
+    const downloads: { path: string; agent?: string; anonymous: boolean }[] = [];
+    const observe = (req: http.IncomingMessage) => {
+      downloads.push({
+        path: (req.url ?? '').split('?')[0], agent: req.headers['user-agent'],
+        anonymous: !['x-ai-access-key', 'ai-access-key', 'authorization', 'cookie'].some(k => k in req.headers),
+      });
+    };
+    server.prependListener('request', observe);
+    try {
+      await install();
+    } finally {
+      server.off('request', observe);
+    }
+    expect(downloads).toEqual([
+      { path: '/api/agent/setup.json', agent: 'curl/8.5.0', anonymous: true },
+      { path: '/api/skills/cds-pack/download', agent: 'curl/8.5.0', anonymous: true },
+    ]);
     await install(); // idempotent on a persisted cloud image
     const cli = path.join(tmpDir, '.agents/skills/cds/cli/cdscli.py');
     const keys = '/api/projects/alt-proj-id/agent-keys';
