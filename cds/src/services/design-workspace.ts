@@ -1568,6 +1568,12 @@ export class DesignWorkspaceService {
     });
   }
 
+  async planningDesignEntry(projectId: string, designId: string): Promise<DesignEntry | undefined> {
+    const state = await this.load(projectId);
+    const entry = state.designs.get(designId);
+    return entry ? structuredClone(entry) : undefined;
+  }
+
   /** Library projections only suggest where to look. Resolve the actual
    * attachment from the committed row, never from a summary or a client. */
   private async imageLocation(projectId: string, id: string, revision: number): Promise<ArtifactLocation | undefined> {

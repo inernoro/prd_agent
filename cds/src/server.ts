@@ -1654,6 +1654,8 @@ function buildApiLabelIndex() {
     [/^PUT \/projects\/[^/]+\/speed\/kind$/, '修改接口归类'],
     [/^GET \/projects\/[^/]+\/planning\/capabilities$/, '查看规划权限'],
     [/^GET \/projects\/[^/]+\/planning\/decisions$/, '检索决策'],
+    [/^GET \/projects\/[^/]+\/planning\/milestones$/, '查看里程碑'],
+    [/^POST \/projects\/[^/]+\/planning\/curate-design$/, '整理设计历史决策'],
     [/^POST \/projects\/[^/]+\/planning\/decision-confirmations$/, '发起决策确认'],
     [/^GET \/projects\/[^/]+\/planning\/decision-confirmations\/[^/]+$/, '查询决策确认结果'],
     [/^POST \/projects\/[^/]+\/planning\/decision-confirmations\/review$/, '核对待确认的决定'],
@@ -2413,7 +2415,9 @@ export function projectKeyAllowsRequest(
     const path = normalizedPlanningPath(url);
     return Boolean(path && key.planningAccess && (read
       || (key.planningAccess === 'propose' && method === 'POST'
-        && (path === '/api/projects/:projectId/planning/commands' || path === '/api/projects/:projectId/planning/decision-confirmations'))));
+        && (path === '/api/projects/:projectId/planning/commands'
+          || path === '/api/projects/:projectId/planning/decision-confirmations'
+          || path === '/api/projects/:projectId/planning/curate-design'))));
   }
   if (key.designAccess && method === 'POST' && suffix === '/access-requests') return true;
   if (/^\/agent-keys(?:\/|$)/.test(suffix)) {
@@ -6777,7 +6781,33 @@ export function createServer(deps: ServerDeps): express.Express {
       const project = deps.stateService.getProject(projectId);
       return project && !project.mirror ? deps.stateService.getProjectSourceRoot(projectId, deps.config.repoRoot) : undefined;
     }),
-  }, projectId => designWorkspace.planningLinks(projectId));
+  }, projectId => designWorkspace.planningLinks(projectId), {
+    branchesFor: (projectId) => {
+      const gitDefault = deps.stateService.getProject(projectId)?.gitDefaultBranch?.trim();
+      const defaultBranch = deps.stateService.getDefaultBranchFor(projectId);
+      return deps.stateService.getBranchesForProject(projectId)
+        .filter(b => !b.mirror && !b.deleting && !b.archive)
+        .map(b => ({
+          id: b.id,
+          branch: b.branch,
+          label: (b.notes && b.notes.trim()) || b.branch,
+          status: b.status,
+          isDefault: Boolean((gitDefault && b.branch === gitDefault) || b.branch === defaultBranch || b.id === defaultBranch),
+          updatedAt: b.lastAccessedAt || b.createdAt,
+        }));
+    },
+    defaultGitBranchFor: (projectId) => {
+      const project = deps.stateService.getProject(projectId);
+      if (project?.gitDefaultBranch?.trim()) return project.gitDefaultBranch.trim();
+      const defaultIdOrName = deps.stateService.getDefaultBranchFor(projectId);
+      if (!defaultIdOrName) return undefined;
+      const matched = deps.stateService.getBranchesForProject(projectId)
+        .find(b => b.id === defaultIdOrName || b.branch === defaultIdOrName);
+      return matched?.branch ?? defaultIdOrName;
+    },
+    designEntryFor: (projectId, designId) => designWorkspace.planningDesignEntry(projectId, designId),
+    publicOrigin: () => deps.config.publicBaseUrl || process.env.CDS_PUBLIC_BASE_URL || undefined,
+  });
   lookupPlanningPreview = (projectId, number) => planning.pullRequestPreview(projectId, number);
   const previewPolicyDecision = async (projectId: string) => {
     const { items } = await planning.decisions(projectId, planningPreviewDecisionSubject);

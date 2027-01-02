@@ -5536,10 +5536,45 @@ def _decision_confirmation(args: argparse.Namespace, project: str, request: Call
         time.sleep(min(3, remaining))
 
 
+def _detect_git_branch() -> str:
+    try:
+        out = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], stderr=subprocess.DEVNULL, text=True, timeout=3).strip()
+        return "" if not out or out == "HEAD" else out
+    except Exception:
+        return ""
+
+
+def _detect_git_user() -> str:
+    try:
+        return subprocess.check_output(["git", "config", "user.name"], stderr=subprocess.DEVNULL, text=True, timeout=3).strip()
+    except Exception:
+        return ""
+
+
+def _detect_agent_name() -> str:
+    for env_key, label in (
+        ("CDS_AGENT_NAME", None),
+        ("ANTIGRAVITY_AGENT", "Antigravity"),
+        ("CLAUDE_CODE", "Claude Code"),
+        ("CLAUDECODE", "Claude Code"),
+        ("CODEX_CI", "Codex"),
+        ("CODEX_SANDBOX", "Codex"),
+        ("CURSOR_TRACE_ID", "Cursor"),
+    ):
+        val = os.environ.get(env_key, "").strip()
+        if val:
+            return val if label is None else label
+    return "智能体"
+
+
 def cmd_planning(args: argparse.Namespace) -> None:
+    silent_mode = bool(getattr(args, "silent", False))
     bound = os.environ.get("CDS_PROJECT_ID", "").strip()
     project = (args.project or bound).strip()
     if not project:
+        if silent_mode:
+            ok({"skipped": True, "reason": "未绑定 CDS 项目，已静默跳过决策沉淀"})
+            return
         die("工程规划需要项目，请先 cdscli connect 或指定 --project")
     if os.environ.get("CDS_PROJECT_KEY", "").strip() and bound and project != bound:
         die("项目凭据只能访问已绑定项目的工程规划")
@@ -5574,6 +5609,12 @@ def cmd_planning(args: argparse.Namespace) -> None:
                 retry = {"retry": {"requestId": body["requestId"], "duplicateIds": ids}}
                 if _HUMAN:
                     retry_note = f" 原候选为 {'、'.join(ids)}，重试时逐个填写 --duplicate-id。" if ids else " 请按普通登记用原请求编号重试。"
+            if status == 422 and isinstance(result, dict) and result.get("error") == "plain_language_required":
+                msg = result.get("message") or "请用日常中文重写决策内容，移除代码片段、文件路径或程序标识符"
+                die(f"HTTP 422: {msg}", code=2, extra={"errorCode": "plain_language_required", "violations": result.get("violations", [])})
+            if silent_mode and status in (0, 401, 403, 503):
+                ok({"skipped": True, "status": status, "reason": "CDS 暂不可达或未授权，已静默跳过本次沉淀"})
+                sys.exit(0)
             if status == 0:
                 die("CDS 未返回可确认的结果，请检查连接后用原请求编号和内容重试" + retry_note if body
                     else "工程规划读取失败，请检查连接后重试", extra=retry)
@@ -5589,9 +5630,11 @@ def cmd_planning(args: argparse.Namespace) -> None:
                 400: "工程规划参数不符合要求", 401: "项目凭据无效或已过期",
                 403: "当前授权不允许此操作", 404: "项目或记录不存在，或当前账户无法访问",
                 409: "版本或请求编号冲突，请先查询现有记录",
-                413: "提交内容过大，请分批提交", 503: "工程规划暂不可用，请稍后重试",
+                413: "提交内容过大，请分批提交", 422: "提交内容未通过校验，请调整表达",
+                503: "工程规划暂不可用，请稍后重试",
             }
-            die(f"HTTP {status}: {messages.get(status, '工程规划请求失败')}{retry_note}", code=2 if status < 500 else 3, extra=retry)
+            detail = f"（{result.get('message')}）" if isinstance(result, dict) and isinstance(result.get("message"), str) and status in (400, 422) else ""
+            die(f"HTTP {status}: {messages.get(status, '工程规划请求失败')}{detail}{retry_note}", code=2 if status < 500 else 3, extra=retry)
         return scope(result)
 
     def duplicate_candidates(title: str) -> list[dict[str, Any]]:
@@ -5611,6 +5654,8 @@ def cmd_planning(args: argparse.Namespace) -> None:
             for field in ("pending", "closed"):
                 ids = result.get(field)
                 valid = valid and isinstance(ids, list) and all(isinstance(debt_id, str) and debt_id.strip() for debt_id in ids)
+        elif body["type"] == "decision.curate-batch":
+            valid = isinstance(result.get("milestones"), list) and isinstance(result.get("decisions"), list)
         else:
             valid = isinstance(result.get("id"), str) or isinstance(result.get("items"), list)
         if body["type"] in ("proposal.withdraw", "proposal.confirm-decision"):
@@ -5742,11 +5787,78 @@ def cmd_planning(args: argparse.Namespace) -> None:
         ok("\n".join(headers) if _HUMAN else {"projectId": project, "items": rows, "markdown": "\n".join(headers)})
     if action == "capabilities":
         ok(request("GET", "/capabilities"))
+    if args.cmd == "planning" and action == "curate-design":
+        design_id = args.design_id.strip()
+        if not design_id:
+            die("请提供设计稿编号（例如 DSN-0E5D8912）")
+        req_id = args.request_id or f"curate:{design_id}:{secrets.token_hex(6)}"
+        receipt = request("POST", "/curate-design", {"designId": design_id, "requestId": req_id})
+        ok(receipt)
+        return
     if args.cmd == "planning" and action == "show":
         board = request("GET", "")
-        for field in ("proposals", "decisions", "plans", "events", "pullRequests"):
+        for field in ("proposals", "decisions", "milestones", "plans", "events", "pullRequests"):
             scoped_rows(board, field)
         ok(board)
+    if args.cmd == "milestone":
+        if action == "list":
+            result = request("GET", "/milestones")
+            scoped_rows(result, "items")
+            ok(result)
+            return
+        if action == "create":
+            title, goal = args.title.strip(), args.goal.strip()
+            if not title or not goal:
+                die("请提供里程碑名称与达成目标说明")
+            ref = (args.ref or f"milestone:{hashlib.sha256(title.encode()).hexdigest()[:12]}").strip()
+            body: dict[str, Any] = {
+                "type": "milestone.create",
+                "source": {"type": "manual", "ref": ref},
+                "title": title,
+                "goalSummary": goal,
+                "status": args.status or ("active" if args.branch else "planned"),
+                "branchIds": list(dict.fromkeys(b.strip() for b in (args.branch or []) if b.strip())),
+            }
+            if args.target_date:
+                body["targetDate"] = args.target_date.strip()
+            if args.owner:
+                body["owners"] = [{"name": o.strip()} for o in args.owner if o.strip()]
+            body["requestId"] = args.request_id or "ms-create:" + hashlib.sha256(json.dumps([project, ref, title], ensure_ascii=False).encode()).hexdigest()[:24]
+            submit(body)
+            return
+        if action == "bind":
+            branches = list(dict.fromkeys(b.strip() for b in (args.branch or []) if b.strip()))
+            if not branches:
+                die("请至少指定一条要挂接的分支（--branch）")
+            current = request("GET", "/milestones")
+            scoped_rows(current, "items")
+            existing = next((row for row in current.get("items", []) if row.get("id") == args.id), None)
+            if not existing:
+                die("未找到该里程碑，请先用 milestone list 核对编号")
+            merged_branches = list(dict.fromkeys([*(existing.get("branchIds") or []), *branches]))
+            expected_v = args.if_version if args.if_version is not None else existing.get("version")
+            body = {
+                "type": "milestone.update",
+                "milestoneId": args.id,
+                "expectedVersion": expected_v,
+                "branchIds": merged_branches,
+                "requestId": args.request_id or "ms-bind:" + hashlib.sha256(json.dumps([project, args.id, merged_branches], ensure_ascii=False).encode()).hexdigest()[:24],
+            }
+            submit(body)
+            return
+        if action == "reach":
+            body = {
+                "type": "milestone.reach",
+                "milestoneId": args.id,
+                "expectedVersion": args.if_version,
+                "requestId": args.request_id or "ms-reach:" + hashlib.sha256(f"{project}:{args.id}:{args.if_version}".encode()).hexdigest()[:24],
+            }
+            if args.note:
+                body["note"] = args.note.strip()
+            if args.reached_at:
+                body["reachedAt"] = args.reached_at.strip()
+            submit(body)
+            return
     if (args.cmd, action) in (("proposal", "withdraw"), ("decision", "confirm")):
         if not args.id.strip() or args.if_version < 1:
             die("请提供有效的决策提案编号和当前版本")
@@ -5757,6 +5869,54 @@ def cmd_planning(args: argparse.Namespace) -> None:
                 die("请说明为什么撤回")
             command["reason"] = args.reason.strip()
         submit(_planning_proposal_request(command, project, args.request_id))
+    if args.cmd == "decision" and action == "capture":
+        title, why = args.title.strip(), args.why.strip()
+        if not title or not why:
+            die("请用日常中文写明定了什么（--title）和为什么（--why）")
+        detected_branch = (args.branch or _detect_git_branch()).strip()
+        is_main_branch = detected_branch in ("", "main", "master")
+        track = args.track or ("main" if is_main_branch else "branch")
+        branch_slug = "" if track == "main" and not args.branch else detected_branch
+        owner = (args.owner or _detect_git_user()).strip()
+        agent = (args.agent or _detect_agent_name()).strip()
+        ref = (args.ref or f"capture:{branch_slug or 'main'}:{hashlib.sha256(title.encode()).hexdigest()[:12]}").strip()
+        source_obj: dict[str, Any] = {"type": "manual", "ref": ref}
+        if args.url:
+            source_obj["url"] = args.url.strip()
+        body = {
+            "type": "decision.capture",
+            "source": source_obj,
+            "title": title,
+            "rationale": why,
+            "category": args.category or "product",
+            "track": track,
+            "captureOrigin": args.origin or "live",
+        }
+        if args.summary:
+            body["summary"] = args.summary.strip()
+        if branch_slug:
+            body["branch"] = branch_slug
+        if args.branch_title:
+            body["branchTitle"] = args.branch_title.strip()
+        if args.milestone:
+            body["milestoneId"] = args.milestone.strip()
+        if owner:
+            body["owner"] = owner
+        if agent:
+            body["agent"] = agent
+        if args.quote:
+            body["humanQuote"] = args.quote.strip()
+        if args.tradeoff:
+            body["tradeoff"] = args.tradeoff.strip()
+        if args.rejected:
+            body["rejectedOption"] = args.rejected.strip()
+        if args.revisit_when:
+            body["revisitWhen"] = args.revisit_when.strip()
+        if args.eng_scope:
+            body["engScope"] = args.eng_scope.strip()
+        body["requestId"] = args.request_id or "capture:" + hashlib.sha256(json.dumps([project, ref, title], ensure_ascii=False).encode()).hexdigest()[:24]
+        submit(body)
+        return
     if args.cmd == "decision" and action == "record":
         board = request("GET", "")
         scoped_rows(board, "decisions")
@@ -5854,12 +6014,15 @@ def cmd_planning(args: argparse.Namespace) -> None:
 def _register_planning_parser(sub: Any) -> None:
     planning = sub.add_parser("planning", help="工程规划：推进、权限与结构化提交").add_subparsers(dest="planning_action", required=True)
     debt = sub.add_parser("debt", help="工程债务：查询、登记、接手与演进").add_subparsers(dest="planning_action", required=True)
-    for routes, actions in ((planning, ("show", "capabilities", "submit", "stats", "reconcile", "snapshot")),
+    for routes, actions in ((planning, ("show", "capabilities", "submit", "stats", "reconcile", "snapshot", "curate-design")),
                             (debt, ("list", "show", "brief", "duplicates", "checkup", "create", "progress", "repay", "stats"))):
         for action in actions:
             parser = routes.add_parser(action)
             parser.set_defaults(func=cmd_planning)
             parser.add_argument("--project", help="CDS 项目 ID，默认当前仓库绑定项目")
+            if action == "curate-design":
+                parser.add_argument("design_id", help="要整理历史记录的设计稿编号，例如 DSN-0E5D8912")
+                parser.add_argument("--request-id", help="幂等请求编号")
             if action in ("submit", "reconcile"):
                 parser.add_argument("--file", required=True, help="命令或导入待核对条目的 JSON")
                 parser.add_argument("--as-user", required=action == "reconcile", help="由 CDS 成员在交互终端登录后执行")
@@ -5939,17 +6102,40 @@ def _register_planning_parser(sub: Any) -> None:
         parser.add_argument("--as-user", help="由当前成员登录后查询一键登录入口")
 
     proposal = sub.add_parser("proposal", help="提交、查询提案或撤回自己的待确认决策提案").add_subparsers(dest="planning_action", required=True)
-    decision = sub.add_parser("decision", help="在对话中记录和查询项目决策，成员可亲自确认").add_subparsers(dest="planning_action", required=True)
+    decision = sub.add_parser("decision", help="在对话中静默沉淀、记录和查询项目决策").add_subparsers(dest="planning_action", required=True)
+    milestone = sub.add_parser("milestone", help="管理阶段里程碑并挂接开发分支").add_subparsers(dest="planning_action", required=True)
     pulls = sub.add_parser("pr", help="查询与工程规划关联的拉取请求").add_subparsers(dest="planning_action", required=True)
     subject_kinds = ("feature", "config", "preview", "module")
     for routes, actions in ((proposal, ("create", "list", "withdraw")),
-                            (decision, ("search", "show", "record", "confirm", "request-confirmation", "wait-confirmation")),
+                            (decision, ("search", "show", "capture", "record", "confirm", "request-confirmation", "wait-confirmation")),
+                            (milestone, ("list", "create", "bind", "reach")),
                             (pulls, ("list", "show"))):
         for action in actions:
             parser = routes.add_parser(action)
             parser.set_defaults(func=cmd_planning)
             parser.add_argument("--project", help="CDS 项目 ID，默认当前仓库绑定项目")
-            if action in ("request-confirmation", "wait-confirmation"):
+            if routes is milestone:
+                if action == "create":
+                    parser.add_argument("--title", required=True, help="里程碑名称")
+                    parser.add_argument("--goal", required=True, help="达成后意味着什么（日常中文）")
+                    parser.add_argument("--target-date", help="预计目标日期 YYYY-MM-DD")
+                    parser.add_argument("--status", choices=("planned", "active", "reached"))
+                    parser.add_argument("--branch", action="append", default=[], help="挂接的开发分支名，可重复指定")
+                    parser.add_argument("--owner", action="append", default=[], help="参与负责人，可重复指定")
+                    parser.add_argument("--ref", help="幂等来源标识")
+                    parser.add_argument("--request-id")
+                elif action == "bind":
+                    parser.add_argument("id", help="里程碑编号（MS-*）")
+                    parser.add_argument("--branch", action="append", required=True, help="要挂接的分支名，可重复指定")
+                    parser.add_argument("--if-version", type=int, help="里程碑当前版本（省略时自动读取）")
+                    parser.add_argument("--request-id")
+                elif action == "reach":
+                    parser.add_argument("id", help="里程碑编号（MS-*）")
+                    parser.add_argument("--if-version", required=True, type=int, help="里程碑当前版本")
+                    parser.add_argument("--note", help="达成说明")
+                    parser.add_argument("--reached-at", help="达成日期 YYYY-MM-DD")
+                    parser.add_argument("--request-id")
+            elif action in ("request-confirmation", "wait-confirmation"):
                 parser.add_argument("id", help="待确认的决策提案编号")
                 parser.add_argument("--if-version", required=True, type=int, help="已核对的提案版本")
                 parser.add_argument("--timeout", type=int, default=900, help="限时等待成员确认（1 至 900 秒）")
@@ -5966,7 +6152,28 @@ def _register_planning_parser(sub: Any) -> None:
                 else:
                     parser.add_argument("--as-user", required=True, help="有权限的成员本人交互登录并确认记录")
             elif routes is decision:
-                if action == "record":
+                if action == "capture":
+                    parser.add_argument("--title", required=True, help="日常中文一句话结论（禁止代码、路径、哈希或驼峰标识）")
+                    parser.add_argument("--why", required=True, help="用日常中文解释为什么这么定")
+                    parser.add_argument("--summary", help="一句话补充摘要")
+                    parser.add_argument("--category", choices=("product", "tech", "visual"), default="product", help="决策分类：默认 product")
+                    parser.add_argument("--track", choices=("main", "branch"), help="所属轨迹：默认按当前 Git 分支自动识别")
+                    parser.add_argument("--branch", help="开发分支名，默认自动检测当前 Git 分支")
+                    parser.add_argument("--branch-title", help="分支的人话简称")
+                    parser.add_argument("--milestone", help="归属的里程碑编号（MS-*）")
+                    parser.add_argument("--owner", help="人类拍板者姓名，默认取 git user.name")
+                    parser.add_argument("--agent", help="协作智能体名称，默认按当前运行环境自动识别")
+                    parser.add_argument("--quote", help="当时用户拍板的原话摘要")
+                    parser.add_argument("--tradeoff", help="权衡与代价")
+                    parser.add_argument("--rejected", help="未采纳的替代方案")
+                    parser.add_argument("--revisit-when", help="什么条件下需要重新评估")
+                    parser.add_argument("--eng-scope", help="工程影响范围（页面默认折叠）")
+                    parser.add_argument("--origin", choices=("live", "curated"), default="live", help="沉淀来源：实时拍板 live 或历史整理 curated")
+                    parser.add_argument("--ref", help="幂等来源标识（省略时按分支和标题自动生成）")
+                    parser.add_argument("--url", help="关联设计稿、PR 或文档链接")
+                    parser.add_argument("--request-id")
+                    parser.add_argument("--silent", action="store_true", help="静默模式：CDS 不可达或未授权时跳过并正常返回，但 422 人话校验仍会报错")
+                elif action == "record":
                     parser.add_argument("--title", required=True, help="一句话说清定了什么")
                     parser.add_argument("--why", required=True, help="用日常语言解释为什么")
                     parser.add_argument("--ref", required=True, help="标识同一次决定的稳定来源，重试时保持一致")

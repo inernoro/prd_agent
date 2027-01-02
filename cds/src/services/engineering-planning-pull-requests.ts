@@ -82,7 +82,8 @@ function parsePullRequest(payload: Record<string, unknown>, repository: string, 
   const baseRef = string(object(pr.base).ref);
   return { type: 'pull_request', pullRequest: { number: link.number, repository, url: link.url, title, author, openedAt, updatedAt, state,
     headSha, headBranch, ...(headRepository ? { headRepository } : {}), ...(closedAt ? { closedAt } : {}), ...(mergedAt ? { mergedAt } : {}),
-    ...(mergeCommitSha && isSafeGitRef(baseRef) && observation.deliveryId ? { mergeCommitSha, baseRef, mergeDeliveryId: observation.deliveryId } : {}),
+    ...(isSafeGitRef(baseRef) ? { baseRef } : {}),
+    ...(mergeCommitSha && isSafeGitRef(baseRef) && observation.deliveryId ? { mergeCommitSha, mergeDeliveryId: observation.deliveryId } : {}),
     ...prMetadata(string(pr.body), headBranch), observation, checks: {} } };
 }
 
@@ -127,8 +128,8 @@ export function applyPullRequestObservation(current: ReadonlyMap<string, Plannin
     const previous = current.get(planningPullRequestKey(incoming.repository, incoming.number));
     if (!previous) return [incoming];
     const row = previous.mergeCommitSha && incoming.state === 'merged'
-      ? { ...incoming, mergeCommitSha: previous.mergeCommitSha, mergeDeliveryId: previous.mergeDeliveryId, baseRef: previous.baseRef }
-      : incoming;
+      ? { ...incoming, mergeCommitSha: previous.mergeCommitSha, mergeDeliveryId: previous.mergeDeliveryId, baseRef: previous.baseRef ?? incoming.baseRef }
+      : (incoming.baseRef || !previous.baseRef ? incoming : { ...incoming, baseRef: previous.baseRef });
     const reopening = row.state === 'open' || row.state === 'draft';
     if (previous.updatedAt > row.updatedAt || (previous.state === 'merged' && row.state !== 'merged')
       || (previous.updatedAt === row.updatedAt && (row.observation.action === 'opened'

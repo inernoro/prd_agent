@@ -41,7 +41,7 @@ PRD Agent / MAP 的共用规则在这里维护，根 `CLAUDE.md` 直接导入。
 - 3 个以上文件、端点或页面按 [交接清单](.claude/skills/task-handoff-checklist/SKILL.md) 自查并交付一屏摘要，与 PR 收尾合并；长会话沉淀、零历史接力与受控退场读[生生不息与凋零](.claude/rules/sunset-and-continuity.md)并用 [sunset-plan](.claude/skills/sunset-plan/SKILL.md)。
 
 ### 4. 变更与关键决策
-普通变更由 Git 和 PR 记录，禁止新增碎片或手改 CHANGELOG.md。用户明确要求记录，或已定取舍会长期改变后续做法时，由 Agent 按 [CDS 工程规划](.claude/skills/cds/SKILL.md#工程规划与债务登记) 查重，用日常语言写结论和原因，由有权成员确认。页面仅供回顾。版本范围与用户说明按 [release-version](.claude/skills/release-version/SKILL.md) 核实。
+普通变更由 Git 和 PR 记录，禁止新增碎片或手改 CHANGELOG.md。对话中敲定影响产品方向、协作规范或重要取舍时，由 Agent 按[静默沉淀规范](.claude/rules/silent-decision-capture.md)与 [CDS 工程规划](.claude/skills/cds/SKILL.md#工程规划与债务登记) 静默写入 `decision capture` / `milestone`（日常中文、禁代码与路径、标记决策人与智能体；历史整理标为 `curated` 默认折叠）。需正式确认的提案沿用 `proposal`/`decision record` 流程。版本范围与用户说明按 [release-version](.claude/skills/release-version/SKILL.md) 核实。
 
 ### 5. 提交与 PR
 

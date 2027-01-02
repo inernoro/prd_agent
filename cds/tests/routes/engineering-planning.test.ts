@@ -233,7 +233,7 @@ describe('engineering planning HTTP contracts', () => {
       decisionId: retired.body.result.id, change: 'deprecated', reason: '停止讨论' })).status).toBe(201);
     const history = '?view=history';
     expect((await call(history, undefined, { actor: 'anonymous' })).status).toBe(404);
-    expect((await call(history)).body).toEqual({ projectId: projectA, decisions: [] });
+    expect((await call(history)).body).toMatchObject({ projectId: projectA, decisions: [] });
     for (const actor of ['agent', 'agent-with-approve', 'reader']) {
       expect((await call('/commands', confirm, { actor })).status).toBe(403);
     }
@@ -242,8 +242,12 @@ describe('engineering planning HTTP contracts', () => {
     expect(confirmed.status).toBe(201);
     expect((await call('/commands', confirm)).status).toBe(200);
     const id = confirmed.body.result.result.id;
-    expect((await call(history, undefined, { actor: 'reader' })).body).toEqual({ projectId: projectA,
-      decisions: [{ id, title: draft.title, rationale: draft.rationale, status: 'accepted', day: '2026-01-17', dateSource: 'decision' }] });
+    const readerHistory = (await call(history, undefined, { actor: 'reader' })).body;
+    expect(readerHistory.projectId).toBe(projectA);
+    expect(readerHistory.decisions).toHaveLength(1);
+    expect(readerHistory.decisions[0]).toMatchObject({
+      id, title: draft.title, rationale: draft.rationale, status: 'accepted', day: '2026-01-17', dateSource: 'decision',
+    });
     expect((await call(history, undefined, { project: projectB })).body.decisions).toEqual([]);
     expect((await call('/commands', { type: 'proposal.withdraw', proposalId, requestId: 'recap-after-confirm',
       expectedVersion: 2, reason: '已经确认' }, { actor: 'agent' })).status).toBe(409);

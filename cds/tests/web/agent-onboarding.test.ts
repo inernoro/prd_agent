@@ -340,7 +340,8 @@ describe('CDS Agent 接入口令', () => {
       preferredSkill: 'cds',
       cliFamily: 'planning / debt',
       mcpTools: ['cds_planning_read', 'cds_planning_propose', 'cds_planning_record_debt',
-        'cds_planning_request_confirmation', 'cds_planning_wait_confirmation'],
+        'cds_planning_request_confirmation', 'cds_planning_wait_confirmation',
+        'cds_planning_capture_decision', 'cds_planning_milestone'],
     }]);
     for (const id of ['passkeys', 'hosted-sso']) {
       expect(CDS_AGENT_CAPABILITY_DEFINITIONS.find(capability => capability.id === id))

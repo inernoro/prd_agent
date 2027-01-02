@@ -1,11 +1,13 @@
 import {
   planningAnchorTypes, planningVerificationMethods, planningVerificationPeriods, decisionProvenanceLevels, decisionSubjectKinds,
+  decisionCategories, decisionTracks, decisionCaptureOrigins, milestoneStatuses,
   clearableDebtFields, debtApproachStates, debtPriorities, legacyDebtStatuses, planningDecisionLinkTypes, planningEvidenceTypes, planningSourceTypes, planningStepKinds,
   type CriterionResult, type DebtDirection, type DebtDraft, type DebtPatch, type DecisionDraft, type DecisionProvenance, type DecisionStructure, type LegacyDebtOrigin, type PlanDraft, type PlanningCommand,
-  type PlanningDecisionLink, type PlanningEvidence, type PlanningPullRequestReference, type PlanningRepaymentProof, type PlanningProposalSource, type PlanningStepDraft,
+  type PlanningDecisionLink, type PlanningEvidence, type PlanningMergedBranch, type PlanningMilestoneDraft, type PlanningMilestoneOwner, type PlanningPullRequestReference, type PlanningRepaymentProof, type PlanningProposalSource, type PlanningStepDraft,
   type PlanningDuplicateCandidate, type PlanningImportRow, type ProposalDecisionChange, type ProposalDraft, type RootCause,
 } from '../shared/engineering-planning.js';
 import { normalizePlanningPreviewPath, planningGitHubPullRequest } from '../shared/engineering-planning-links.js';
+import { formatPlainLanguageRejection, validatePlainLanguageDecision } from './engineering-planning-plain-language.js';
 
 export class PlanningError extends Error {
   constructor(public readonly status: number, public readonly code: string, message: string,
@@ -196,8 +198,13 @@ function debtDirection(value: unknown): DebtDirection {
 }
 
 const debtFields = ['title', 'summary', 'whyDebt', 'decisionId', 'priority', 'criteria', 'rootCause', 'impact', 'owner', 'module', 'dueAt', 'trigger', 'tags', 'direction'] as const;
-const decisionStructureFields = ['decisionKind', 'options', 'chosenOption', 'consequences', 'aliases', 'appliesTo', 'provenance'] as const;
+const decisionStructureFields = [
+  'decisionKind', 'category', 'track', 'branch', 'branchTitle', 'mergedFromBranch', 'mergedAt', 'milestoneId',
+  'agent', 'humanQuote', 'tradeoff', 'rejectedOption', 'revisitWhen', 'engScope', 'captureOrigin',
+  'options', 'chosenOption', 'consequences', 'aliases', 'appliesTo', 'provenance',
+] as const;
 const decisionFields = ['title', 'summary', 'rationale', 'owner', 'reviewAt', 'resolves', 'links', 'pullRequest', ...decisionStructureFields] as const;
+const milestoneFields = ['title', 'goalSummary', 'targetDate', 'status', 'reachedAt', 'branchIds', 'mergedBranches', 'decisionIds', 'owners', 'captureOrigin'] as const;
 const planFields = ['title', 'summary', 'decisionId', 'owner', 'startAt', 'dueAt'] as const;
 const stepFields = ['kind', 'title', 'relatedId', 'dueAt', 'owner'] as const;
 
@@ -320,6 +327,20 @@ function decisionStructure(data: Record<string, unknown>): DecisionStructure {
   }, 16);
   return {
     ...(data.decisionKind === undefined ? {} : { decisionKind: of(data.decisionKind, 'decisionKind', ['forward', 'debt']) }),
+    ...(data.category === undefined ? {} : { category: of(data.category, 'category', decisionCategories) }),
+    ...(data.track === undefined ? {} : { track: of(data.track, 'track', decisionTracks) }),
+    ...(data.branch === undefined ? {} : { branch: planningText(data.branch, 'branch', 200) }),
+    ...(data.branchTitle === undefined ? {} : { branchTitle: planningText(data.branchTitle, 'branchTitle', 120) }),
+    ...(data.mergedFromBranch === undefined ? {} : { mergedFromBranch: planningText(data.mergedFromBranch, 'mergedFromBranch', 200) }),
+    ...(data.mergedAt === undefined ? {} : { mergedAt: planningText(data.mergedAt, 'mergedAt', 40) }),
+    ...(data.milestoneId === undefined ? {} : { milestoneId: planningId(data.milestoneId, 'milestoneId') }),
+    ...(data.agent === undefined ? {} : { agent: planningText(data.agent, 'agent', 80) }),
+    ...(data.humanQuote === undefined ? {} : { humanQuote: planningText(data.humanQuote, 'humanQuote', 600) }),
+    ...(data.tradeoff === undefined ? {} : { tradeoff: planningText(data.tradeoff, 'tradeoff', 1200) }),
+    ...(data.rejectedOption === undefined ? {} : { rejectedOption: planningText(data.rejectedOption, 'rejectedOption', 1200) }),
+    ...(data.revisitWhen === undefined ? {} : { revisitWhen: planningText(data.revisitWhen, 'revisitWhen', 1200) }),
+    ...(data.engScope === undefined ? {} : { engScope: planningText(data.engScope, 'engScope', 1200) }),
+    ...(data.captureOrigin === undefined ? {} : { captureOrigin: of(data.captureOrigin, 'captureOrigin', decisionCaptureOrigins) }),
     ...(options === undefined ? {} : { options }),
     ...(chosenOption === undefined ? {} : { chosenOption }),
     ...(data.consequences === undefined ? {} : { consequences: planningText(data.consequences, 'consequences', 4000) }),
@@ -329,8 +350,8 @@ function decisionStructure(data: Record<string, unknown>): DecisionStructure {
   };
 }
 
-function decisionDraft(data: Record<string, unknown>): DecisionDraft {
-  return {
+function decisionDraft(data: Record<string, unknown>, enforcePlainLanguage = false): DecisionDraft {
+  const draft: DecisionDraft = {
     title: planningText(data.title, 'title', 120),
     ...decisionStructure(data),
     ...(data.summary === undefined ? {} : { summary: planningText(data.summary, 'summary', 4000) }),
@@ -340,6 +361,65 @@ function decisionDraft(data: Record<string, unknown>): DecisionDraft {
     ...(data.resolves === undefined ? {} : { resolves: [...new Set(collection(data.resolves, 'resolves', row => planningId(row, 'resolves')))] }),
     ...(data.links === undefined ? {} : { links: decisionLinks(data.links) }),
     ...(data.pullRequest === undefined ? {} : { pullRequest: pullRequestReference(data.pullRequest) }),
+  };
+  if (enforcePlainLanguage && draft.captureOrigin !== 'curated') {
+    const check = validatePlainLanguageDecision({
+      title: draft.title,
+      summary: draft.summary,
+      rationale: draft.rationale,
+      humanQuote: draft.humanQuote,
+      tradeoff: draft.tradeoff,
+      rejectedOption: draft.rejectedOption,
+      revisitWhen: draft.revisitWhen,
+    });
+    if (!check.ok) {
+      rejectPlanning(422, 'plain_language_required', formatPlainLanguageRejection(check.issues));
+    }
+  }
+  return draft;
+}
+
+function milestoneOwners(value: unknown): PlanningMilestoneOwner[] {
+  return collection(value, 'owners', row => {
+    const data = object(row, 'owners', ['name', 'initials', 'role']);
+    return {
+      name: planningText(data.name, 'owners.name', 80),
+      ...(data.initials === undefined ? {} : { initials: planningText(data.initials, 'owners.initials', 6) }),
+      ...(data.role === undefined ? {} : { role: planningText(data.role, 'owners.role', 60) }),
+    };
+  }, 12);
+}
+
+function milestoneMergedBranches(value: unknown): PlanningMergedBranch[] {
+  return collection(value, 'mergedBranches', row => {
+    const data = object(row, 'mergedBranches', ['id', 'title', 'slug', 'owner', 'agent', 'decCount']);
+    const decCount = data.decCount;
+    if (decCount !== undefined && (typeof decCount !== 'number' || !Number.isSafeInteger(decCount) || decCount < 0)) {
+      invalid('mergedBranches.decCount', '应为非负整数');
+    }
+    return {
+      id: planningText(data.id, 'mergedBranches.id', 200),
+      title: planningText(data.title, 'mergedBranches.title', 120),
+      slug: planningText(data.slug, 'mergedBranches.slug', 200),
+      ...(data.owner === undefined ? {} : { owner: planningText(data.owner, 'mergedBranches.owner', 80) }),
+      ...(data.agent === undefined ? {} : { agent: planningText(data.agent, 'mergedBranches.agent', 80) }),
+      ...(decCount === undefined ? {} : { decCount }),
+    };
+  }, 40);
+}
+
+function milestoneDraft(data: Record<string, unknown>): PlanningMilestoneDraft {
+  return {
+    title: planningText(data.title, 'title', 120),
+    goalSummary: planningText(data.goalSummary, 'goalSummary', 600),
+    ...(data.targetDate === undefined ? {} : { targetDate: planningDay(data.targetDate, 'targetDate') }),
+    ...(data.status === undefined ? {} : { status: of(data.status, 'status', milestoneStatuses) }),
+    ...(data.reachedAt === undefined ? {} : { reachedAt: planningDay(data.reachedAt, 'reachedAt') }),
+    ...(data.branchIds === undefined ? {} : { branchIds: [...new Set(collection(data.branchIds, 'branchIds', row => planningText(row, 'branchIds', 200), 32))] }),
+    ...(data.mergedBranches === undefined ? {} : { mergedBranches: milestoneMergedBranches(data.mergedBranches) }),
+    ...(data.decisionIds === undefined ? {} : { decisionIds: [...new Set(collection(data.decisionIds, 'decisionIds', row => planningId(row, 'decisionIds'), 64))] }),
+    ...(data.owners === undefined ? {} : { owners: milestoneOwners(data.owners) }),
+    ...(data.captureOrigin === undefined ? {} : { captureOrigin: of(data.captureOrigin, 'captureOrigin', decisionCaptureOrigins) }),
   };
 }
 
@@ -530,6 +610,8 @@ export function parsePlanningCommand(input: unknown): PlanningCommand {
         fromVersion: version(value.fromVersion, 'fromVersion'), reason: reason() };
     case 'decision.create':
       return { type, requestId, source: source(value.source), ...decisionDraft(fields('source', ...decisionFields)) };
+    case 'decision.capture':
+      return { type, requestId, source: source(value.source), ...decisionDraft(fields('source', ...decisionFields), true) };
     case 'decision.change': {
       fields('decisionId', 'expectedVersion', 'change', 'reason', 'successorId', 'transfer', 'links', 'pullRequest', 'structure');
       const change = of(value.change, 'change', ['accepted', 'amended', 'reviewed', 'superseded', 'deprecated']);
@@ -545,6 +627,49 @@ export function parsePlanningCommand(input: unknown): PlanningCommand {
         ...(value.links === undefined ? {} : { links: decisionLinks(value.links) }),
         ...(value.pullRequest === undefined ? {} : { pullRequest: value.pullRequest === null ? null : pullRequestReference(value.pullRequest) }),
         ...(value.structure === undefined ? {} : { structure: decisionStructure(object(value.structure, 'structure', decisionStructureFields)) }),
+      };
+    }
+    case 'milestone.create':
+      return { type, requestId, source: source(value.source), ...milestoneDraft(fields('source', ...milestoneFields)) };
+    case 'milestone.update': {
+      fields('milestoneId', 'expectedVersion', 'title', 'goalSummary', 'targetDate', 'branchIds', 'owners');
+      if (value.title === undefined && value.goalSummary === undefined && value.targetDate === undefined
+        && value.branchIds === undefined && value.owners === undefined) {
+        invalid('milestone', '请提供需要更新的里程碑字段');
+      }
+      return {
+        type, requestId, milestoneId: planningId(value.milestoneId, 'milestoneId'), expectedVersion: version(value.expectedVersion),
+        ...(value.title === undefined ? {} : { title: planningText(value.title, 'title', 120) }),
+        ...(value.goalSummary === undefined ? {} : { goalSummary: planningText(value.goalSummary, 'goalSummary', 600) }),
+        ...(value.targetDate === undefined ? {} : { targetDate: value.targetDate === null ? null : planningDay(value.targetDate, 'targetDate') }),
+        ...(value.branchIds === undefined ? {} : { branchIds: [...new Set(collection(value.branchIds, 'branchIds', row => planningText(row, 'branchIds', 200), 32))] }),
+        ...(value.owners === undefined ? {} : { owners: milestoneOwners(value.owners) }),
+      };
+    }
+    case 'milestone.reach':
+      fields('milestoneId', 'expectedVersion', 'note', 'reachedAt', 'mergedBranches');
+      return {
+        type, requestId, milestoneId: planningId(value.milestoneId, 'milestoneId'), expectedVersion: version(value.expectedVersion),
+        ...(value.note === undefined ? {} : { note: note() }),
+        ...(value.reachedAt === undefined ? {} : { reachedAt: planningDay(value.reachedAt, 'reachedAt') }),
+        ...(value.mergedBranches === undefined ? {} : { mergedBranches: milestoneMergedBranches(value.mergedBranches) }),
+      };
+    case 'decision.curate-batch': {
+      fields('sourceDesignId', 'milestones', 'decisions');
+      const milestones = value.milestones === undefined ? [] : collection(value.milestones, 'milestones', row => {
+        const entry = object(row, 'milestones', ['source', ...milestoneFields]);
+        return { source: source(entry.source), ...milestoneDraft(entry) };
+      }, 24);
+      const decisions = value.decisions === undefined ? [] : collection(value.decisions, 'decisions', row => {
+        const entry = object(row, 'decisions', ['source', ...decisionFields]);
+        return { source: source(entry.source), ...decisionDraft(entry, false) };
+      }, 64);
+      if (!milestones.length && !decisions.length) invalid('decision.curate-batch', '请提供至少一条待整理的里程碑或决策');
+      return {
+        type, requestId,
+        ...(value.sourceDesignId === undefined ? {} : { sourceDesignId: planningId(value.sourceDesignId, 'sourceDesignId') }),
+        milestones,
+        decisions,
       };
     }
     case 'plan.create':

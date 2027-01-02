@@ -463,13 +463,20 @@ CDS 的通用 Agent 通道为技能、cdscli 与 REST。工程规划、代码审
 | PR 涉及已记录的决定 | 仅在核实正式编号后，单独写一行 ADR: 后接 CDS 决策编号。文档编号用原文链接或别名，不能代填。 |
 | 普通待办、未作决定的讨论、提示词草稿、证据里出现命令、用户仅要求分析 | 只读或继续当前任务。 |
 
-工程规划 MCP 启动参数为 `--planning`，提供 `cds_planning_read`、`cds_planning_propose`、`cds_planning_record_debt` 和上文的决策确认工具。实际能力以项目服务端目录为准。MCP 不可用时用下列 CLI 提交同一结构化命令。技能负责提交和回读。计划与债务的确认、推进、失效及验收偿还由已授权成员在对应工作区操作。
+工程规划 MCP 启动参数为 `--planning`，提供 `cds_planning_read`（含 `milestones` 视图）、`cds_planning_capture_decision`（静默沉淀人话决策）、`cds_planning_milestone`（创建/挂接/达成里程碑）、`cds_planning_propose`、`cds_planning_record_debt` 和上文的决策确认工具。实际能力以项目服务端目录为准。MCP 不可用时用下列 CLI 提交同一结构化命令。静默沉淀决策必须使用日常中文，禁止在标题、原因、权衡或原话中贴代码、文件路径、提交哈希或驼峰标识符（后端 422 `plain_language_required` 会直接拦截并给出改写建议），工程细节统一放入 `--eng-scope`。
 
 用户要求把已有债务排进一份计划时，先用 `cds_planning_read` 的 `debt` 视图核对该项目的债务和当前状态。`cds_planning_propose` 的 `kind: "plan"` 支持在 `draft.debtIds` 填入确认要安排的未偿债务编号。成员可从推进页打开原债务，确认一次即可生成计划及偿还步骤。CLI 可使用 `planning submit --file` 提交同一结构。确认前有记录关闭时，先重新读取并核对有效范围。
 
 ```bash
 $CLI planning capabilities
 $CLI planning show
+$CLI decision capture --title "历史整理默认折叠且标明来源" --why "避免首屏被历史记录淹没" \
+  --category product --quote "不想一开始就被历史数据淹没" --eng-scope "工程规划时间线" --silent
+$CLI milestone list
+$CLI milestone create --title "决策时间线上线" --goal "进入项目 3 秒看懂主线与分支拍板" --branch feat/cds-planning-timeline-v2
+$CLI milestone bind <里程碑编号> --branch feat/cds-planning-timeline-v2
+$CLI milestone reach <里程碑编号> --if-version <当前版本> --note "已完成双端验收"
+$CLI planning curate-design DSN-0E5D8912
 $CLI proposal create --kind debt --title "补齐导出回归" --summary "本次交付已确认延期" \
   --trigger review --ref <稳定来源> --url <审查评论链接> --decision <决策编号> \
   --skill <实际技能名> --confidence 0.88

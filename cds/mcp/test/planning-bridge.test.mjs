@@ -14,6 +14,8 @@ const projectKey = 'cdsp_planning_fixture_key';
 const basePath = `/api/projects/${projectId}/planning`;
 const readTool = 'cds_planning_read';
 const proposeTool = 'cds_planning_propose';
+const captureTool = 'cds_planning_capture_decision';
+const milestoneTool = 'cds_planning_milestone';
 const recordTool = 'cds_planning_record_debt';
 const linkTool = 'cds_planning_request_confirmation';
 const waitTool = 'cds_planning_wait_confirmation';
@@ -53,6 +55,7 @@ async function fixture(t) {
       return;
     }
     const debt = { id: 'D-0001', projectId: state.responseProject, title: directDebt.title };
+    const milestone = { id: 'MS-0001', projectId: state.responseProject, title: '决策时间线上线', status: 'active', branchIds: ['feat/timeline'] };
     switch (url.pathname) {
       case `${basePath}/capabilities`:
         send(200, { projectId, protocolVersion: state.protocolVersion, permissions: state.permissions,
@@ -66,7 +69,10 @@ async function fixture(t) {
         send(200, { projectId: state.responseProject, ...confirmation, ...state.receipts.shift() });
         break;
       case basePath:
-        send(200, { projectId, capabilities: state.permissions, decisions: [], proposals: [], plans: [] });
+        send(200, { projectId, capabilities: state.permissions, decisions: [], milestones: [milestone], proposals: [], plans: [] });
+        break;
+      case `${basePath}/milestones`:
+        send(200, { projectId: state.responseProject, items: [milestone] });
         break;
       case `${basePath}/debts`:
         send(200, { projectId, items: [debt], nextCursor: null });
@@ -82,16 +88,22 @@ async function fixture(t) {
           send(403, { error: 'write_forbidden', message: projectKey, details: 'upstream fixture detail' });
           break;
         }
-        const kind = body.type === 'proposal.submit' ? 'proposal' : 'debt';
+        const kind = body.type === 'proposal.submit'
+          ? 'proposal'
+          : body.type === 'decision.capture'
+            ? 'decision'
+            : body.type?.startsWith('milestone.')
+              ? 'milestone'
+              : 'debt';
         const old = state.committed.get(body.requestId);
         if (old && JSON.stringify(old.body) !== JSON.stringify(body)) {
           send(409, { error: 'idempotency_conflict' });
           break;
         }
         const result = old?.result ?? {
-          id: kind === 'proposal' ? 'P-0001' : debt.id,
+          id: kind === 'proposal' ? 'P-0001' : kind === 'decision' ? 'ADR-0001' : kind === 'milestone' ? 'MS-0001' : debt.id,
           projectId: state.responseProject,
-          status: kind === 'proposal' ? 'pending' : 'open',
+          status: kind === 'proposal' ? 'pending' : kind === 'decision' ? 'accepted' : kind === 'milestone' ? (body.type === 'milestone.reach' ? 'reached' : 'active') : 'open',
         };
         state.committed.set(body.requestId, { body, result });
         if (state.dropWriteResponse) {
@@ -118,7 +130,7 @@ test('discovers read and proposal tools from current permissions and refreshes o
   const { state, bridge } = await fixture(t);
   state.permissions = ['read', 'propose'];
   const names = async () => (await bridge.listTools()).map(tool => tool.name).sort();
-  assert.deepEqual(await names(), [proposeTool, readTool].sort());
+  assert.deepEqual(await names(), [captureTool, milestoneTool, proposeTool, readTool].sort());
   const receipt = await bridge.call(proposeTool, proposal);
   assert.equal(receipt.result.id, 'P-0001');
   assert.equal(receipt.result.status, 'pending');
@@ -292,7 +304,7 @@ test('real stdio MCP discovers planning tools and returns a scoped proposal rece
   try {
     await client.connect(transport);
     const catalog = await client.listTools();
-    assert.deepEqual(catalog.tools.map(tool => tool.name).sort(), [proposeTool, readTool].sort());
+    assert.deepEqual(catalog.tools.map(tool => tool.name).sort(), [captureTool, milestoneTool, proposeTool, readTool].sort());
     const response = await client.callTool({ name: proposeTool, arguments: proposal });
     assert.notEqual(response.isError, true, response.content[0]?.text);
     const receipt = JSON.parse(response.content[0].text);
@@ -302,4 +314,48 @@ test('real stdio MCP discovers planning tools and returns a scoped proposal rece
   } finally {
     await client.close();
   }
+});
+
+test('captures plain-language decisions silently and manages milestones via MCP bridge', async t => {
+  const { state, bridge } = await fixture(t);
+  state.permissions = ['read', 'propose'];
+  const msList = await bridge.call(readTool, { view: 'milestones' });
+  assert.equal(msList.items[0].id, 'MS-0001');
+
+  const captured = await bridge.call(captureTool, {
+    requestId: 'cap-1',
+    source: { type: 'manual', ref: 'session:planning-v2:1' },
+    title: '历史整理默认折叠且显式标明来源',
+    rationale: '避免首次打开就被大量整理记录淹没，同时保留随时追溯入口。',
+    category: 'product',
+    track: 'branch',
+    branch: 'feat/cds-planning-timeline-v2',
+    owner: '负责人',
+    agent: 'Antigravity',
+    humanQuote: '我不想一开始就被历史数据淹没，标明是整理出来的就行。',
+  });
+  assert.equal(captured.result.id, 'ADR-0001');
+  assert.equal(state.requests.at(-1).body.type, 'decision.capture');
+  assert.equal(state.requests.at(-1).body.owner, '负责人');
+
+  const createdMs = await bridge.call(milestoneTool, {
+    action: 'create',
+    requestId: 'ms-create-1',
+    source: { type: 'manual', ref: 'ms:timeline-v2' },
+    title: '决策时间线与里程碑档案上线',
+    goalSummary: '进入项目 3 秒看懂主线拍板与各分支决策归属。',
+    branchIds: ['feat/cds-planning-timeline-v2'],
+  });
+  assert.equal(createdMs.result.id, 'MS-0001');
+  assert.equal(state.requests.at(-1).body.type, 'milestone.create');
+
+  const reachedMs = await bridge.call(milestoneTool, {
+    action: 'reach',
+    requestId: 'ms-reach-1',
+    milestoneId: 'MS-0001',
+    expectedVersion: 1,
+    note: '已完成双端实屏验收',
+  });
+  assert.equal(reachedMs.result.status, 'reached');
+  assert.equal(state.requests.at(-1).body.type, 'milestone.reach');
 });

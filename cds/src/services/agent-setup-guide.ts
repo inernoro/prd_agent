@@ -134,6 +134,7 @@ export function buildAgentSetupGuide(origin: string, selection: AgentSetupSelect
       '涉及预览再加载 preview-url；地址只认 CDS API 的 previewUrl / previewUrls，验证所有公开入口并提供功能深链，不从分支名或 rootDomains 猜地址。',
       ...(target.kind !== 'system' ? [
         '凡涉及前端 Demo、新页探索或已有页面改版降噪（即使未提「草稿」），默认先按 cds/reference/visual-contrast-workflow.md 免申权创建设计草稿（BRD-*，同主题单草稿多命名纸张，已有页面改版出 1:1 左旧右新对照并附右上角批注显隐与深浅主题双开关），自审并获人类拍板后再改业务源码；代码先合主干再更新线上，沉淀出跨页规范时同步发布新版框架（FW-*）。',
+        '开发对话中一旦与人类拍板了影响产品方向、视觉规范或长期取舍的关键决策，无需打断或弹窗填表，顺手通过 cds_planning_capture_decision 或 `cdscli decision capture --silent` 静默沉淀到 CDS 工程规划：标题与原因必须用日常中文（禁代码、路径、哈希和驼峰变量），标明决策人与智能体；有阶段目标时用 `cdscli milestone` 挂接当前分支；整理历史设计稿记录用 `cdscli planning curate-design`，自动标记为「历史整理」并默认折叠。',
       ] : []),
       '最终报告写明目标、自检结果、实际行为证据和未验证项。自检只证明接入与当前只读访问，不证明已经部署、业务验收通过或获得所有写权限。',
     ]),
