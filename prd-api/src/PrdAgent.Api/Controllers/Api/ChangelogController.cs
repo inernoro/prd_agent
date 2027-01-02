@@ -9,6 +9,7 @@ using Microsoft.Extensions.Caching.Memory;
 using MongoDB.Driver;
 using PrdAgent.Api.Authentication;
 using PrdAgent.Api.Extensions;
+using PrdAgent.Api.Services.Streaming;
 using PrdAgent.Core.Interfaces;
 using PrdAgent.Core.Models;
 using PrdAgent.Core.Security;
@@ -735,6 +736,7 @@ public class ChangelogController : ControllerBase
         Response.Headers.Connection = "keep-alive";
         Response.Headers["X-Accel-Buffering"] = "no";
 
+        var release = new ReleaseSubscription();
         var (subscriptionId, reader) = _pushHub.Subscribe();
         var heartbeat = TimeSpan.FromSeconds(15);
         try
@@ -745,7 +747,7 @@ public class ChangelogController : ControllerBase
                 serverTime = DateTimeOffset.UtcNow.ToString("o"),
             }, ct).ConfigureAwait(false);
 
-            while (!ct.IsCancellationRequested)
+            while (!ct.IsCancellationRequested && !release.ShouldReconnect)
             {
                 ChangelogPushEvent? evt = null;
                 try
@@ -756,7 +758,7 @@ public class ChangelogController : ControllerBase
                 }
                 catch (OperationCanceledException)
                 {
-                    if (ct.IsCancellationRequested) break;
+                    if (ct.IsCancellationRequested || release.ShouldReconnect) break;
                     // 心跳超时：发 ping 保活，继续等下一条事件
                     await WriteSseEventAsync("ping", new { t = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() }, ct).ConfigureAwait(false);
                     continue;

@@ -18,6 +18,7 @@ NETWORK = "prdagent-network"
 # CDS bounds the entire release command to 30 minutes. Keep time for a reverse
 # cutover. A timeout cancels replacement, it never authorizes killing a stream.
 DRAIN_SECONDS = 540
+RENEWAL_MARKER = "/tmp/map-renew-subscriptions"
 
 
 def require(condition, message):
@@ -205,6 +206,45 @@ def workers(gateway):
     return pids
 
 
+def renew_subscriptions(gateway, pending, relay, to_relay):
+    """Notify only the outgoing API, after its workers have stopped accepting traffic."""
+    listing = docker("top", gateway, "-eo", "pid,args")
+    closing = set(re.findall(r"(?m)^\s*(\d+)\s+nginx: worker process is shutting down\b", listing))
+    if not pending <= closing or not re.search(r"(?m)^\s*\d+\s+nginx: worker process\s*$", listing):
+        print(f"等待旧网关停止接单，尚有 {len(pending - closing)} 个进程未确认退出状态", flush=True)
+        return
+    if to_relay:
+        project = docker("inspect", "--format", '{{index .Config.Labels "com.docker.compose.project"}}', gateway)
+        require(project and project != "<no value>", "无法确认正式 API 的项目")
+        filters = [f"label=com.docker.compose.project={project}", "label=com.docker.compose.service=api"]
+    else:
+        filters = [f"label={OWNER}={relay}", f"name=^/{relay}-api$"]
+    ids = docker("ps", "-q", "--filter", filters[0], "--filter", filters[1]).split()
+    require(len(ids) == 1, "无法唯一确认待退出的 API")
+    # /tmp belongs to this container. Never put the signal in the shared upload
+    # volume. A legacy API ignores it, in which case retirement still waits.
+    docker("exec", ids[0], "touch", "-h", RENEWAL_MARKER)
+    print(f"已发送旧 API 续订通知，仍需等待 {len(pending)} 个旧进程自然退出", flush=True)
+
+
+def report_drain(gateway, elapsed):
+    # Aggregate inside the gateway. No client addresses, request data or
+    # credentials enter release logs. Both generations may contribute counts.
+    try:
+        counts = docker("exec", gateway, "awk", """
+            $4 == "01" {
+                if ($2 ~ /:(0050|1F91)$/) clients++
+                else if ($3 ~ /:1F90$/) api++
+                else if ($3 ~ /:(1F9A|1F9B|0050)$/) llm++
+            }
+            END {print clients+0, api+0, llm+0}
+        """, "/proc/net/tcp", timeout=5)
+        require(re.fullmatch(r"\d+ \d+ \d+", counts), "连接计数格式异常")
+        print(f"等待排空 {int(elapsed)} 秒，网关全部 IPv4 连接数（客户端/API/模型网关）{counts}", flush=True)
+    except (RuntimeError, subprocess.TimeoutExpired):
+        print("WARN: 未取得网关连接计数，仍按旧进程实际退出情况判断", file=sys.stderr)
+
+
 def wait_turns(checkpoint, deadline, relay, to_relay):
     # ChatAgentService sets RunningTurnId before enqueue, including on the old
     # release. Only this exact relay can be the new owner. Legacy versions can
@@ -244,17 +284,29 @@ def rotate(gateway, expected, commit, checkpoint=None, relay=None):
         if pending["destination"] != expected:
             retired.difference_update(pending["workers"])
     docker("exec", gateway, "nginx", "-t")
+    if records:
+        # Also preserve the old generation for a reverse switch if a Docker
+        # command fails midway through the drain, before the deadline.
+        records.write_text(json.dumps({"destination": expected, "workers": sorted(retired)}))
     docker("exec", gateway, "nginx", "-s", "reload")
     # nginx -s reload returns before workers start or previous requests finish.
-    deadline = time.monotonic() + DRAIN_SECONDS
+    started = time.monotonic()
+    deadline = started + DRAIN_SECONDS
+    next_renewal = started + 3
     while True:
         current = workers(gateway)
         if current - previous and not current & retired:
             break
-        if time.monotonic() >= deadline:
-            if records:
-                records.write_text(json.dumps({"destination": expected, "workers": sorted(current & retired)}))
+        now = time.monotonic()
+        if now >= deadline:
             raise RuntimeError("旧连接尚未排空，保留原服务，禁止强行中断")
+        if relay and current - previous and now >= next_renewal:
+            # Also covers a subscription admitted just before the reload that
+            # only entered the controller after the first notification.
+            renew_subscriptions(gateway, current & retired, relay, expected == f"branches/{relay}.conf")
+            if now - started >= 30:
+                report_drain(gateway, now - started)
+            next_renewal = now + 30
         time.sleep(1)
     if records:
         records.unlink(missing_ok=True)
