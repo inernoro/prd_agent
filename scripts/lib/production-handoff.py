@@ -8,6 +8,7 @@ import runpy
 import subprocess
 import sys
 import time
+from urllib.parse import urlsplit
 
 
 APPS = ("api", "llmgw", "llmgw-serve", "llmgw-serve-b", "llmgw-web", "design-opendesign")
@@ -18,6 +19,8 @@ NETWORK = "prdagent-network"
 # CDS bounds the entire release command to 30 minutes. Keep time for a reverse
 # cutover. A timeout cancels replacement, it never authorizes killing a stream.
 DRAIN_SECONDS = 540
+RENEWAL_MARKER = "/tmp/map-renew-subscriptions"
+FILM_HEALTH = "/api/quick-creation/film-renderer/health"
 
 
 def require(condition, message):
@@ -141,6 +144,11 @@ def start(args):
     labels = json.loads(docker("image", "inspect", "--format", "{{json .Config.Labels}}", api_image))
     require((labels or {}).get(PROTOCOL) == "1",
             "目标 API 镜像不支持并行发布，保留在线版本。历史版本须使用其原发布记录恢复")
+    original = json.loads((args.checkpoint / snapshot["api"]["compose"]).read_text())
+    for group, config in (("original", original), ("target", model)):
+        env = config["services"]["api"].get("environment", {})
+        if str(env.get("FilmRenderer__Enabled")).lower() == "true":
+            (args.checkpoint / f"film-{group}").touch()
     config = relay_config(Path("deploy/nginx/conf.d/branches/_standalone.conf").read_text(), args.relay)
     with args.config.open("x") as target:
         target.write(config)
@@ -186,6 +194,14 @@ def ready(args, prefix):
     while True:
         try:
             probe(args.gateway, prefix, args.commit, args.design)
+            record = args.checkpoint / "draining.json"
+            pending = json.loads(record.read_text()) if not prefix and record.exists() else {}
+            if pending.get("idleRenderer") and not (args.checkpoint / "restoring").exists():
+                require(not workers(args.gateway).intersection(pending["workers"]),
+                        "旧视频连接仍未退出")
+                if (args.checkpoint / "film-target").exists():
+                    wait_renderer(args.gateway, deadline)
+                record.unlink()
             print(f"应用就绪，已核对 API、登录、网关双实例和控制台 {prefix or '正式组'}")
             return
         except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
@@ -205,14 +221,195 @@ def workers(gateway):
     return pids
 
 
-def wait_turns(checkpoint, deadline, relay, to_relay):
-    # ChatAgentService sets RunningTurnId before enqueue, including on the old
-    # release. Only this exact relay can be the new owner. Legacy versions can
-    # leave a previous release's id behind after rollback, so drain those too.
+def signal_api(container):
+    # The API has a read-only root and a private /tmp. GNU touch -h cannot
+    # create a missing path, unlike BusyBox. Replace an empty file atomically
+    # without writing through any existing link.
+    docker("exec", container, "sh", "-ec", """
+        umask 077
+        test ! -d "$1"
+        file=$(mktemp "$1.XXXXXX")
+        trap 'rm -f "$file"' EXIT
+        mv -f "$file" "$1"
+        test -f "$1" && test ! -L "$1"
+    """, "map-renew", RENEWAL_MARKER)
+
+
+def renew_subscriptions(gateway, pending, relay, to_relay):
+    """Notify only the outgoing API, after its workers have stopped accepting traffic."""
+    listing = docker("top", gateway, "-eo", "pid,args")
+    closing = set(re.findall(r"(?m)^\s*(\d+)\s+nginx: worker process is shutting down\b", listing))
+    if not pending <= closing or not re.search(r"(?m)^\s*\d+\s+nginx: worker process\s*$", listing):
+        print(f"等待旧网关停止接单，尚有 {len(pending - closing)} 个进程未确认退出状态", flush=True)
+        return
+    if to_relay:
+        project = docker("inspect", "--format", '{{index .Config.Labels "com.docker.compose.project"}}', gateway)
+        require(project and project != "<no value>", "无法确认正式 API 的项目")
+        filters = [f"label=com.docker.compose.project={project}", "label=com.docker.compose.service=api"]
+    else:
+        filters = [f"label={OWNER}={relay}", f"name=^/{relay}-api$"]
+    ids = docker("ps", "-q", "--filter", filters[0], "--filter", filters[1], "--no-trunc").split()
+    require(len(ids) == 1, "无法唯一确认待退出的 API")
+    if to_relay:
+        protocol = docker("inspect", "--format", '{{index .Config.Labels "' + PROTOCOL + '"}}', ids[0])
+        if protocol != "1":
+            print(f"旧 API 未声明交接协议，等待 {len(pending)} 个旧进程自然退出", flush=True)
+            return ids[0]
+    signal_api(ids[0])
+    print(f"已发送旧 API 续订通知，仍需等待 {len(pending)} 个旧进程自然退出", flush=True)
+
+
+def wait_renderer(gateway, deadline):
+    until = min(deadline, time.monotonic() + 75)
+    while True:
+        try:
+            health = json.loads(fetch(gateway, "127.0.0.1" + FILM_HEALTH))
+            if health.get("ready") is True and health.get("dispatch") is True and health.get("transport") == "cos":
+                print("已核对影片处理器通过当前网关重新配对", flush=True)
+                return
+        except (RuntimeError, ValueError):
+            pass
+        require(time.monotonic() < until, "影片处理器未能在当前网关重新配对")
+        time.sleep(2)
+
+
+def tcp_sockets(container):
+    # Compare the two ends of the SAME socket, including IPv4-mapped Kestrel
+    # listeners. Never persist addresses or log connection details.
+    rows = docker("exec", container, "cat", "/proc/net/tcp", "/proc/net/tcp6", timeout=5)
+    require(rows.count("local_address") == 2, "无法确认全部 TCP 连接")
+    result = set()
+    for line in rows.splitlines():
+        fields = line.split()
+        if not fields or fields[0] == "sl" or fields[3] in ("06", "0A"):  # TIME_WAIT, LISTEN
+            continue
+        local, remote = (re.sub("^0000000000000000FFFF0000", "", s) for s in fields[1:3])
+        result.add((local, remote, fields[3], fields[9]))
+    return result
+
+
+def legacy_pair(gateway, api):
+    # Only after nginx confirms every outgoing worker has closed its listener.
+    # Include uploads which have a client socket but no upstream request yet.
+    connections = tcp_sockets(gateway)
+    clients = {row[3] for row in connections if row[0].endswith((":0050", ":1F91"))}
+    incoming = [row for row in tcp_sockets(api) if row[0].endswith(":1F90")]
+    if len(incoming) != 1:
+        return None
+    local, remote, state, inode = incoming[0]
+    proxy = [row for row in connections if row[:3] == (remote, local, "01")]
+    if state != "01" or not clients or len(proxy) != 1 or "0" in (inode, proxy[0][3]):
+        return None
+    return clients, (inode, proxy[0][3])
+
+
+def sole_client(worker, proxy, clients):
+    if len(clients) == 1:
+        return True
+    if not clients or not re.fullmatch(r"[1-9]\d*", worker):
+        return False
+    # docker top returned this retiring nginx worker's host PID. A client
+    # already accepted by a NEW worker may survive both snapshots. Attribute
+    # sockets only if this worker also owns the exact upstream we matched.
+    proc = Path("/proc") / worker
+    try:
+        if (proc / "comm").read_text().strip() != "nginx":
+            return False
+        owned = {match[1] for fd in (proc / "fd").iterdir()
+                 if (match := re.fullmatch(r"socket:\[(\d+)\]", os.readlink(fd)))}
+        return proxy in owned and len(owned & clients) == 1
+    except OSError:
+        print("无法区分多条网关连接，继续等待旧进程退出", flush=True)
+        return False
+
+
+def legacy_idle(gateway, api, before, worker):
+    try:
+        health = json.loads(docker("exec", api, "curl", "-fsS", "--max-time", "4",
+                                   "http://127.0.0.1:8080" + FILM_HEALTH, timeout=6))
+    except (RuntimeError, ValueError, subprocess.TimeoutExpired):
+        print("未确认旧影片连接，继续等待旧进程自然退出", flush=True)
+        return False
+    if not (health.get("idle") is True and health.get("dispatch") is True
+            and health.get("ready") is True and health.get("transport") == "cos"):
+        return False
+    after = legacy_pair(gateway, api)
+    return bool(before and after and before[1] == after[1]
+                and sole_client(worker, after[1][1], before[0] & after[0]))
+
+
+def film_queue_empty(checkpoint):
+    result = mongo_read(checkpoint, """
+        const work = db.getCollection('design_artifact_runs_v2').find({
+            DeploymentSlug:null, $or:[
+                {'BrowserFilmExport.Status':{$in:['queued','running']}},
+                {'BrowserFilmCover.Result':'rendering','BrowserFilmCover.At':{$gte:new Date(Date.now()-300000)}}
+            ]
+        }, {_id:1}).limit(1).maxTimeMS(5000);
+        if (!work.hasNext()) print('MAP_FILM_IDLE');
+    """, 10)
+    return result.returncode == 0 and "MAP_FILM_IDLE" in result.stdout.splitlines()
+
+
+def report_drain(gateway, elapsed):
+    # Aggregate inside the gateway. No client addresses, request data or
+    # credentials enter release logs. Both generations may contribute counts.
+    try:
+        counts = docker("exec", gateway, "awk", """
+            $4 == "01" {
+                if ($2 ~ /:(0050|1F91)$/) clients++
+                else if ($3 ~ /:1F90$/) api++
+                else if ($3 ~ /:(1F9A|1F9B|0050)$/) llm++
+            }
+            END {print clients+0, api+0, llm+0}
+        """, "/proc/net/tcp", timeout=5)
+        require(re.fullmatch(r"\d+ \d+ \d+", counts), "连接计数格式异常")
+        print(f"等待排空 {int(elapsed)} 秒，网关全部 IPv4 连接数（客户端/API/模型网关）{counts}", flush=True)
+    except (RuntimeError, subprocess.TimeoutExpired):
+        print("WARN: 未取得网关连接计数，仍按旧进程实际退出情况判断", file=sys.stderr)
+
+
+def mongo_read(checkpoint, script, timeout):
     indexes = runpy.run_path(str(Path(__file__).resolve().parents[1] / "release-mongo-indexes.py"))
     run = indexes["default_runner"]
     mongo = json.loads((checkpoint / "containers.json").read_text())["mongodb"]["id"]
     conn = indexes["resolve_connection"]({**os.environ, "PRD_AGENT_MONGO_CONTAINER": mongo}, run)
+    return indexes["run_mongosh"](conn, ["--eval", script], run, timeout)
+
+
+def report_requests(checkpoint, elapsed):
+    # Running log entries may be stale and both generations share the log.
+    # Only use aggregate counts for diagnosis, never as permission to stop.
+    try:
+        host = urlsplit(os.environ.get("PRD_AGENT_PUBLIC_BASE_URL", "")).hostname
+        require(host and re.fullmatch(r"[a-z0-9.-]+", host), "未识别公网主机")
+        script = r"""
+        const now = Date.now();
+        const counts = [0,0,0,0,0,0];
+        db.getCollection("apirequestlogs").find({
+            Status:"running", EndedAt:null,
+            AbsoluteUrl:{$regex:%s},
+            StartedAt:{$gte:new Date(now-7200000),$lt:new Date(now-%d)}
+        }, {_id:0,Method:1,Path:1,IsEventStream:1}).limit(200).maxTimeMS(3000).forEach(row => {
+            const paths = [/^\/api\/changelog\/stream$/i, /^\/api\/v1\/groups\/[^/]+\/messages\/stream$/i,
+                           /^\/api\/v1\/chat-runs\/[^/]+\/stream$/i, /^\/api\/infra-agent-sessions\/[^/]+\/stream$/i];
+            const n = row.Method === "GET" ? paths.findIndex(re => re.test(row.Path)) : -1;
+            counts[n >= 0 ? n : row.IsEventStream ? 4 : 5]++;
+        });
+        print("MAP_COUNTS " + counts.join(" "));
+        """ % (json.dumps("^https?://" + re.escape(host) + "/api/"), int(elapsed * 1000))
+        result = mongo_read(checkpoint, script, 10)
+        counts = re.search(r"(?m)^MAP_COUNTS (\d+(?: \d+){5})$", result.stdout)
+        require(result.returncode == 0 and counts, "未取得请求分类计数")
+        print("切换前未结束的请求日志抽样（更新/群消息/对话订阅/工作台/其他流/其他）" + counts[1], flush=True)
+    except (KeyError, OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        print("WARN: 无法统计长请求类型，仍按旧进程实际退出情况判断", file=sys.stderr)
+
+
+def wait_turns(checkpoint, deadline, relay, to_relay):
+    # ChatAgentService sets RunningTurnId before enqueue, including on the old
+    # release. Only this exact relay can be the new owner. Legacy versions can
+    # leave a previous release's id behind after rollback, so drain those too.
     remaining = int(deadline - time.monotonic())
     require(remaining > 0, "没有足够时间确认在途对话，保留应用组")
     script = """
@@ -225,7 +422,7 @@ def wait_turns(checkpoint, deadline, relay, to_relay):
     }
     print('MAP_TURNS_DRAINED');
     """ % (remaining * 1000, json.dumps({"$ne": relay} if to_relay else relay))
-    result = indexes["run_mongosh"](conn, ["--eval", script], run, remaining + 15)
+    result = mongo_read(checkpoint, script, remaining + 15)
     require(result.returncode == 0 and "MAP_TURNS_DRAINED" in result.stdout.splitlines(),
             "仍有对话执行中或无法确认队列，保留应用组")
     print("已确认本次切换前的正式站对话排空")
@@ -239,36 +436,87 @@ def rotate(gateway, expected, commit, checkpoint=None, relay=None):
     # destination must remain online. Wait only for workers serving the other pool.
     retired = set(previous)
     records = checkpoint / "draining.json" if checkpoint else None
+    restoring = checkpoint and (checkpoint / "restoring").exists()
     if records and records.exists():
         pending = json.loads(records.read_text())
         if pending["destination"] != expected:
             retired.difference_update(pending["workers"])
+            restoring = True
     docker("exec", gateway, "nginx", "-t")
+    if records:
+        # Also preserve the old generation for a reverse switch if a Docker
+        # command fails midway through the drain, before the deadline.
+        records.write_text(json.dumps({"destination": expected, "workers": sorted(retired)}))
     docker("exec", gateway, "nginx", "-s", "reload")
     # nginx -s reload returns before workers start or previous requests finish.
-    deadline = time.monotonic() + DRAIN_SECONDS
+    started = time.monotonic()
+    deadline = started + DRAIN_SECONDS
+    next_renewal = started + 3
+    reported = False
+    to_relay = expected == f"branches/{relay}.conf"
+    old_film = checkpoint and (checkpoint / "film-original").exists()
+    new_film = checkpoint and (checkpoint / "film-target").exists()
+    before = None
+
+    def verify_destination():
+        version = json.loads(fetch(gateway, "127.0.0.1/api/version"))
+        require(not commit or version.get("actualCommit") == commit, "网关切换后版本不一致")
+        fetch(gateway, "127.0.0.1:8081/llmgw/gw/v1/healthz")
+        if checkpoint:
+            wait_turns(checkpoint, deadline, relay, to_relay)
+
     while True:
         current = workers(gateway)
         if current - previous and not current & retired:
             break
-        if time.monotonic() >= deadline:
-            if records:
-                records.write_text(json.dumps({"destination": expected, "workers": sorted(current & retired)}))
+        now = time.monotonic()
+        if now >= deadline:
             raise RuntimeError("旧连接尚未排空，保留原服务，禁止强行中断")
+        if relay and current - previous and now >= next_renewal:
+            # Also covers a subscription admitted just before the reload that
+            # only entered the controller after the first notification.
+            outgoing = renew_subscriptions(gateway, current & retired, relay, to_relay)
+            if old_film and to_relay and outgoing and len(current & retired) == 1:
+                # First transition from a pre-notification image. All its
+                # workers have stopped accepting. A new client cannot enter
+                # the captured set. An extra upload or stream keeps us waiting.
+                saved = json.loads((checkpoint / "containers.json").read_text())["api"]["id"]
+                require(outgoing == saved, "待交接的 API 与发布前记录不符")
+                worker = next(iter(current & retired))
+                if not before:
+                    before = legacy_pair(gateway, saved)
+                elif legacy_idle(gateway, saved, before, worker) and film_queue_empty(checkpoint):
+                    verify_destination()
+                    if film_queue_empty(checkpoint) and legacy_idle(gateway, saved, before, worker):
+                        # Only Compose retires the API. ready() confirms the
+                        # actual worker exit and re-pairing after replacement.
+                        records.write_text(json.dumps({"destination": expected, "workers": sorted(retired),
+                                                       "idleRenderer": True}))
+                        print("首次交接仅余已核对的空闲影片连接，等待应用替换后核验退出与重连", flush=True)
+                        return
+            if now - started >= 30:
+                report_drain(gateway, now - started)
+                if checkpoint and not reported:
+                    report_requests(checkpoint, now - started)
+                    reported = True
+            next_renewal = now + (10 if old_film and outgoing else 30)
         time.sleep(1)
+    verify_destination()
+    renderer_required = old_film if restoring and not to_relay else new_film
+    if renderer_required:
+        wait_renderer(gateway, deadline)
     if records:
         records.unlink(missing_ok=True)
-    version = json.loads(fetch(gateway, "127.0.0.1/api/version"))
-    require(not commit or version.get("actualCommit") == commit, "网关切换后版本不一致")
-    fetch(gateway, "127.0.0.1:8081/llmgw/gw/v1/healthz")
-    if checkpoint:
-        wait_turns(checkpoint, deadline, relay, expected == f"branches/{relay}.conf")
     print(f"Nginx 已切换到 {expected}，待退出的 {len(retired)} 个工作进程均已排空")
 
 
 def legacy_rollback(args, pause):
     # The pre-handoff API reconciles every running turn on startup. Fence
     # acceptance before taking the last snapshot, then reopen after readiness.
+    if pause:
+        # Recovery can preserve the original container and its socket. Only
+        # forward replacement requires it to exit before probing the relay.
+        (args.checkpoint / "restoring").touch()
     api = json.loads((args.checkpoint / "containers.json").read_text())["api"]
     model = json.loads((args.checkpoint / api["compose"]).read_text())
     if model["services"]["api"]["environment"].get("Deployment__HandoffDirectory"):

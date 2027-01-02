@@ -1,5 +1,8 @@
 """CI-only handoff exercise with Docker DNS, two Nginx layers and an in-flight response."""
 import concurrent.futures
+import contextlib
+import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +13,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,6 +25,9 @@ RELAY = "maprelay-" + secrets.token_hex(8)
 NETWORK = "prdagent-network"
 APPS = ["api", "llmgw", "llmgw-serve", "llmgw-serve-b", "llmgw-web", "design-opendesign"]
 OLD, NEW = "a" * 40, "b" * 40
+spec = importlib.util.spec_from_file_location("release", SCRIPT)
+release = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(release)
 
 
 def execute(*argv, data=None):
@@ -29,6 +36,24 @@ def execute(*argv, data=None):
 
 def compose(*args):
     return execute("docker", "compose", "-p", RUN, "-f", "test.json", *args)
+
+
+def check_gnu_signal():
+    # The already-pinned Ubuntu test image supplies GNU coreutils. Exercise
+    # the actual notification on the same read-only root + tmpfs as the API.
+    container = execute("docker", "run", "-d", "--network", "none", "--read-only", "--tmpfs", "/tmp",
+                        "--entrypoint", "sleep", MONGO, "90")
+    try:
+        assert "GNU coreutils" in execute("docker", "exec", container, "touch", "--version")
+        marker = release.RENEWAL_MARKER
+        execute("docker", "exec", container, "test", "!", "-e", marker)
+        release.signal_api(container)
+        before = execute("docker", "exec", container, "stat", "-c", "%i", marker)
+        release.signal_api(container)
+        assert before != execute("docker", "exec", container, "stat", "-c", "%i", marker)
+        print("PASS: GNU first and subsequent notifications on private tmpfs", flush=True)
+    finally:
+        execute("docker", "rm", "-fv", container)
 
 
 def configure(revision):
@@ -49,7 +74,7 @@ server {{
     path.write_text(backend)
     slow = Path("slow").absolute()
     if not slow.exists():
-        slow.write_bytes(b"x" * 6144)
+        slow.write_bytes(b"x" * 12288)
     services = {key: {"image": IMAGE, "networks": [NETWORK]} for key in [*APPS, "gateway", "redis", "mongodb"]}
     services["mongodb"]["image"] = MONGO
     if revision == NEW:
@@ -111,8 +136,38 @@ def exercise():
 
     done, commits = threading.Event(), set()
     handoff("ready", OLD)
+    # Real Docker connection tuples, without publishing any addresses. A
+    # second request must veto the first-upgrade path even on the same API.
+    api = compose("ps", "-q", "api")
+    with urllib.request.urlopen("http://" + http + "/api/slow", timeout=30) as first:
+        assert first.read(1) == b"x"
+        pair = release.legacy_pair(gateway, api)
+        assert pair and len(pair[0]) == 1
+        with urllib.request.urlopen("http://" + http + "/api/slow", timeout=30) as second:
+            assert second.read(1) == b"x"
+            assert release.legacy_pair(gateway, api) is None
+            assert first.read() == second.read() == b"x" * 12287
+    assert release.film_queue_empty(Path.cwd())
+    mongo("db.design_artifact_runs_v2.insertOne({BrowserFilmExport:{Status:'queued'}})")
+    assert not release.film_queue_empty(Path.cwd())
+    mongo("db.design_artifact_runs_v2.updateOne({},{$set:{'BrowserFilmExport.Status':'done'}})")
+    assert release.film_queue_empty(Path.cwd())
+    print("PASS: live proxy socket correlation, concurrent request veto and film queue guard")
     mongo("db.chat_agent_sessions.insertMany([{DeploymentSlug:'preview', RunningTurnId:'keep'},"
           "{DeploymentSlug:null, RunningTurnId:null}])")
+    mongo("""
+        const base = {Status:'running', StartedAt:new Date(Date.now()-90000), Method:'GET'};
+        const url = 'https://map.example.test/api/';
+        db.apirequestlogs.insertMany([
+            {...base, AbsoluteUrl:url+'changelog/stream', Path:'/api/changelog/stream'},
+            {...base, AbsoluteUrl:url+'other', Path:'/api/private', IsEventStream:true},
+            {...base, AbsoluteUrl:'https://other.example.test/api/test', Path:'/api/test'}
+        ])
+    """)
+    with patch.dict(os.environ, PRD_AGENT_PUBLIC_BASE_URL="https://map.example.test"), \
+            contextlib.redirect_stdout(io.StringIO()) as output:
+        release.report_requests(Path.cwd(), 31)
+    assert "1 0 0 0 1 0" in output.getvalue() and "private" not in output.getvalue()
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         traffic = pool.submit(sample)
         try:
@@ -129,19 +184,27 @@ def exercise():
             result = subprocess.run(["python3", SCRIPT, "check-relay", RELAY, gateway, conf, Path.cwd(), OLD])
             assert result.returncode != 0 and get("/api/version")["actualCommit"] == OLD
             handoff("check-relay")
-            with urllib.request.urlopen("http://" + http + "/api/slow", timeout=15) as response:
+            with urllib.request.urlopen("http://" + http + "/api/slow", timeout=30) as response:
                 assert response.read(1) == b"x"
                 switch(RELAY + ".conf")
                 before = time.monotonic()
                 handoff("rotate", destination="relay")
-                assert time.monotonic() - before > 2, "Nginx returned before the old worker drained"
-                assert response.read() == b"x" * 6143
+                assert time.monotonic() - before > 6, "Nginx returned before the old worker drained"
+                assert response.read() == b"x" * 12287
+                marker = "/tmp/map-renew-subscriptions"
+                execute("docker", "exec", compose("ps", "-q", "api"), "sh", "-ec", f"test ! -e {marker}")
+                execute("docker", "exec", RELAY + "-api", "sh", "-ec", f"test ! -e {marker}")
             handoff("pause-legacy")
             execute("docker", "exec", RELAY + "-api", "sh", "-ec", "[ -e /tmp/map-restore-pending ]")
             handoff("resume-legacy")
             execute("docker", "exec", RELAY + "-api", "sh", "-ec", "[ ! -e /tmp/map-restore-pending ]")
-            switch("_standalone.conf")
-            handoff("rotate", OLD)
+            with urllib.request.urlopen("http://" + http + "/api/slow", timeout=30) as response:
+                assert response.read(1) == b"x"
+                switch("_standalone.conf")
+                handoff("rotate", OLD)
+                assert response.read() == b"x" * 12287
+                execute("docker", "exec", RELAY + "-api", "sh", "-ec", f"test -f {marker}")
+                execute("docker", "exec", compose("ps", "-q", "api"), "sh", "-ec", f"test ! -e {marker}")
             assert get("/api/version")["actualCommit"] == OLD
             # A destination turn must not block retirement of the old pool.
             mongo(f"db.chat_agent_sessions.insertOne({{RunningTurnId:'queued', RunningTurnRelayId:'{RELAY}'}})")
@@ -178,6 +241,7 @@ def exercise():
 
 with tempfile.TemporaryDirectory() as root:
     os.chdir(root)
+    check_gnu_signal()
     Path("deploy/nginx/conf.d/branches").mkdir(parents=True)
     shutil.copy(ROOT / "deploy/nginx/conf.d/branches/_standalone.conf", "deploy/nginx/conf.d/branches/")
     shutil.copy(ROOT / "llmgw/web/nginx.conf", "web.conf")

@@ -8049,6 +8049,9 @@ def cmd_design_board(args: argparse.Namespace) -> None:
                     **({"height": args.height} if args.height else {}),
                     **({"x": args.x} if args.x is not None else {}),
                     **({"y": args.y} if args.y is not None else {}),
+                    **({"compareGroup": args.compare_group.strip()} if getattr(args, "compare_group", None) else {}),
+                    **({"compareRole": args.compare_role.strip()} if getattr(args, "compare_role", None) else {}),
+                    **({"compareLabel": args.compare_label.strip()} if getattr(args, "compare_label", None) else {}),
                     **({"connectFrom": args.connect_from.strip()} if getattr(args, "connect_from", None) else {}),
                     **({"note": note_obj} if note_obj else {}),
                 }
@@ -8551,6 +8554,9 @@ def _register_design_parser(sub: Any) -> None:
             b_parser.add_argument("--definition", help="画框上方方案便签：定义")
             b_parser.add_argument("--approach", help="画框上方方案便签：做法")
             b_parser.add_argument("--tradeoff", help="画框上方方案便签：代价")
+            b_parser.add_argument("--compare-group", help="可选：新旧对照分组标识（同组 before/after 自动启用草稿顶栏一键卷帘滑动针对比，如 home、cards）")
+            b_parser.add_argument("--compare-role", choices=("before", "after"), help="可选：对照关系角色（before 旧版现状 / after 新版改造）")
+            b_parser.add_argument("--compare-label", help="可选：对照场景中文标题（显示于卷帘对比顶栏与底部组切换条）")
             b_parser.add_argument("--connect-from", help="从哪张画框代号拉出一条流程箭头连线")
         if b_action == "replace-frames":
             b_parser.add_argument("--sheet", help="可选：目标纸张 ID（默认当前激活纸张）")

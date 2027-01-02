@@ -874,6 +874,25 @@ export async function streamInfraAgentEvents(
   signal: AbortSignal,
   onOpen?: () => void,
 ): Promise<void> {
+  const epoch = useAuthStore.getState().authSessionEpoch;
+  let cursor = afterSeq;
+  while (!signal.aborted && useAuthStore.getState().authSessionEpoch === epoch) {
+    const renew = await readInfraEventPage(id, cursor, limit, (event) => {
+      onEvent(event);
+      cursor = Math.max(cursor, event.seq);
+    }, signal, onOpen);
+    if (!renew) return;
+  }
+}
+
+async function readInfraEventPage(
+  id: string,
+  afterSeq: number,
+  limit: number,
+  onEvent: (event: InfraAgentEventView) => void,
+  signal: AbortSignal,
+  onOpen?: () => void,
+): Promise<boolean> {
   const baseUrl = ((import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '').replace(/\/+$/, '');
   const qs = new URLSearchParams();
   qs.set('afterSeq', String(afterSeq));
@@ -898,8 +917,13 @@ export async function streamInfraAgentEvents(
 
   onOpen?.();
 
+  let renew = false;
   await readSseStream(res, (evt) => {
     if (evt.event === 'error') {
+      if (evt.data && JSON.parse(evt.data)?.code === 'STREAM_RECONNECT') {
+        renew = true;
+        return;
+      }
       throw new Error(evt.data || 'Infra agent event stream error');
     }
     if (!evt.data) return;
@@ -915,6 +939,7 @@ export async function streamInfraAgentEvents(
       createdAt: new Date().toISOString(),
     });
   }, signal);
+  return renew;
 }
 
 export async function listInfraAgentMessages(

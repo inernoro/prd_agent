@@ -15,7 +15,7 @@ import type { DesignReviewer } from '../shared/design-workspace.js';
 
 const route = '/projects/:projectId/design';
 const readVersion = (value: unknown) => typeof value === 'string' && /^[1-9][0-9]*$/.test(value) ? Number(value) : NaN;
-const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff|(?:boards|drafts)-mcp|mcp|(?:boards|drafts)\/map-import|(?:boards|drafts)(?:\/[^/]+(?:\/(?:merge|fidelity-check|sheets(?:\/[^/]+)?|notes(?:\/[^/]+)?|edges\/[^/]+|frames(?:\/[^/]+(?:\/decide)?)?|versions(?:\/[^/]+\/rollback)?|export|shares(?:\/[^/]+)?))?)?))?\/?$/i;
+const normalize = /^(?:\/_cds)?\/api\/projects\/[^/]+\/design(?:\/(packages|commands|frameworks\/publish|handoff\/check|acceptance\/recheck|feedback(?:\/attachments)?|reviewers|intake|diff|installed|viewed|artifacts\/[^/]+|shares\/[^/]+\/handoff|(?:boards|drafts)-mcp|mcp|(?:boards|drafts)\/map-import|(?:boards|drafts)(?:\/[^/]+(?:\/(?:merge|fidelity-check|cover|sheets(?:\/[^/]+)?|notes(?:\/[^/]+)?|edges\/[^/]+|frames(?:\/[^/]+(?:\/decide)?)?|versions(?:\/[^/]+\/rollback)?|export|shares(?:\/[^/]+)?))?)?))?\/?$/i;
 export function normalizedDesignPath(value: unknown): string | undefined {
   const path = String(value ?? '').split('?')[0];
   if (/^(?:\/_cds)?\/api\/auth\/design\/notices\/?$/i.test(path)) return '/api/auth/design/notices';
@@ -46,6 +46,7 @@ export function normalizedDesignPath(value: unknown): string | undefined {
     .replace(/^boards\/[^/]+\/versions$/, 'boards/:boardId/versions')
     .replace(/^boards\/[^/]+\/shares\/[^/]+$/, 'boards/:boardId/shares/:shareId')
     .replace(/^boards\/[^/]+\/shares$/, 'boards/:boardId/shares')
+    .replace(/^boards\/[^/]+\/cover$/, 'boards/:boardId/cover')
     .replace(/^boards\/[^/]+\/export$/, 'boards/:boardId/export')
     .replace(/^boards\/[^/]+$/, 'boards/:boardId') : '');
 }
@@ -443,6 +444,32 @@ export function createDesignWorkspaceRouter(deps: {
       failure(err, res);
     }
   });
+  router.get(`${route}/boards/:boardId/cover`, authorized, handle(async (req, res, projectId, actor) => {
+    const cover = await boardService.renderBoardCoverPng(projectId, actor, req.params.boardId);
+    if (cover.status === 'busy') {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Retry-After', '2');
+      res.status(202).json({ status: 'busy', ...(cover.digest ? { digest: cover.digest } : {}) });
+      return;
+    }
+    if (cover.status !== 'ok') {
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.status(404).json({ error: 'board_cover_unavailable', status: cover.status });
+      return;
+    }
+    const etag = `"${cover.digest}"`;
+    const versionMatches = typeof req.query.v === 'string' && req.query.v.trim() === cover.digest;
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('ETag', etag);
+    res.setHeader('Cache-Control', versionMatches ? 'private, max-age=86400, immutable' : 'private, max-age=300');
+    if (req.get('if-none-match')?.trim() === etag) {
+      res.status(304).end();
+      return;
+    }
+    res.send(cover.bytes);
+  }));
   router.get(`${route}/boards/:boardId/export`, authorized, handle(async (req, res, projectId, actor) => {
     if (req.query.handoff !== undefined) {
       const rev = typeof req.query.handoff === 'string' && /^[1-9][0-9]*$/.test(req.query.handoff) ? Number(req.query.handoff) : 0;
